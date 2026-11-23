@@ -6,13 +6,7 @@ import {
   Menu,
   X,
   RefreshCw,
-  Cloud,
   CheckCircle2,
-  Clock,
-  ShieldCheck,
-  UserCheck,
-  Edit3,
-  Eye,
   ChevronDown,
 } from 'lucide-react'
 import { cn } from '../../utils/cn'
@@ -33,21 +27,21 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [roleDropdownOpen, setRoleDropdownOpen] = useState(false)
 
-  // Fetch pending review counts for subtle badges
+  // Fetch live counts for subtle notification badges
   const { data: stats } = useQuery({
     queryKey: ['dashboardStats'],
     queryFn: () => dashboardService.getStats(),
     refetchInterval: 5000,
   })
 
-  // Drive sync mutation for the right CTA pill button
+  // Drive sync mutation
   const syncMutation = useMutation({
     mutationFn: () => driveService.triggerSync(),
     onSuccess: () => {
       showToast({
         type: 'success',
         title: 'Google Drive Synchronised',
-        message: 'Successfully scanned media archive. Metadata index updated.',
+        message: 'Scanned CWS archive. Metadata index updated.',
       })
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
       queryClient.invalidateQueries({ queryKey: ['driveSyncStatus'] })
@@ -89,44 +83,45 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
   }
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-slate-100 shadow-[0_2px_12px_-4px_rgba(16,43,70,0.06)] transition-all">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
-        {/* Left: WellBridge-inspired Floral Rosette Logo & Brand */}
-        <Link to="/dashboard" className="flex items-center gap-2.5 shrink-0 group select-none">
+    <header className="sticky top-0 z-40 bg-white border-b border-slate-200/80 shadow-[0_2px_10px_-3px_rgba(16,43,70,0.05)] select-none">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-2 lg:gap-4">
+        {/* Left: Brand Identity & Floral Emblem */}
+        <Link
+          to="/dashboard"
+          className="flex items-center gap-2.5 shrink-0 group py-1"
+        >
           {/* Stylized 6-petal rosette emblem matching the reference design */}
-          <div className="relative w-8 h-8 flex items-center justify-center transition-transform group-hover:scale-105 duration-200">
-            <svg viewBox="0 0 24 24" className="w-7 h-7 text-cws-navy fill-current">
-              {/* 6 radial petals */}
+          <div className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 duration-200">
+            <svg viewBox="0 0 24 24" className="w-full h-full text-cws-navy fill-current">
               <circle cx="12" cy="6.2" r="2.8" />
               <circle cx="17" cy="9.1" r="2.8" />
               <circle cx="17" cy="14.9" r="2.8" />
               <circle cx="12" cy="17.8" r="2.8" />
               <circle cx="7" cy="14.9" r="2.8" />
               <circle cx="7" cy="9.1" r="2.8" />
-              {/* Golden conservation center */}
               <circle cx="12" cy="12" r="2.2" fill="#F2C94C" />
             </svg>
           </div>
 
-          <div className="leading-tight">
-            <div className="flex items-center gap-1.5 font-bold text-cws-navy text-lg tracking-tight">
-              <span>Find Anything</span>
-              <span className="text-cws-green font-extrabold text-sm px-1.5 py-0.5 rounded-md bg-cws-green/10 border border-cws-green/20">
-                CWS
-              </span>
-            </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap leading-none">
+            <span className="font-bold text-cws-navy text-base sm:text-lg tracking-tight whitespace-nowrap">
+              Find Anything
+            </span>
+            <span className="text-cws-green font-extrabold text-xs px-1.5 py-0.5 rounded-md bg-cws-green/10 border border-cws-green/20 whitespace-nowrap">
+              CWS
+            </span>
           </div>
         </Link>
 
-        {/* Center/Right: Navigation Links matching reference design */}
-        <nav className="hidden lg:flex items-center gap-7">
+        {/* Center: Navigation Links — Strictly Single Line & Perfectly Aligned */}
+        <nav className="hidden lg:flex items-center gap-4 xl:gap-6 2xl:gap-7 h-full">
           {navLinks.map(link => (
             <NavLink
               key={link.to}
               to={link.to}
               className={({ isActive }) =>
                 cn(
-                  'text-sm font-medium transition-colors relative py-1 flex items-center gap-1.5',
+                  'h-16 sm:h-18 flex items-center text-xs xl:text-sm font-medium transition-colors relative whitespace-nowrap leading-none px-1',
                   isActive
                     ? 'text-cws-navy font-semibold'
                     : 'text-slate-600 hover:text-cws-navy'
@@ -134,12 +129,12 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
               }
             >
               {({ isActive }) => (
-                <>
-                  <span>{link.label}</span>
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="whitespace-nowrap">{link.label}</span>
                   {link.badge !== undefined && (
                     <span
                       className={cn(
-                        'text-[10px] font-bold px-1.5 py-0.2 rounded-full leading-tight',
+                        'text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none shrink-0 inline-flex items-center justify-center',
                         link.badgeColor === 'warning'
                           ? 'bg-amber-100 text-amber-800 border border-amber-200'
                           : 'bg-cws-yellow/30 text-cws-navy border border-cws-yellow/50'
@@ -148,41 +143,41 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
                       {link.badge}
                     </span>
                   )}
-                  {/* Subtle active underline pill indicator */}
+                  {/* Subtle active underline at the bottom border of header */}
                   {isActive && (
-                    <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-cws-navy rounded-full" />
+                    <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-cws-navy rounded-t-full" />
                   )}
-                </>
+                </div>
               )}
             </NavLink>
           ))}
         </nav>
 
-        {/* Right Section: Search Trigger & Dark Capsule Pill CTA Button */}
-        <div className="hidden sm:flex items-center gap-3">
+        {/* Right Section: Quick Search, Role Switcher & Dark Capsule Pill CTA */}
+        <div className="hidden sm:flex items-center gap-2 lg:gap-3 shrink-0">
           {/* Quick Search Trigger Pill */}
           <button
             onClick={onOpenGlobalSearch}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs text-slate-500 hover:bg-slate-100 hover:text-cws-navy hover:border-slate-300 transition-all shadow-xs"
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs text-slate-500 hover:bg-slate-100 hover:text-cws-navy hover:border-slate-300 transition-all shadow-xs shrink-0 whitespace-nowrap"
             title="Global Search across Media and Approved Facts"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400" />
-            <span className="hidden md:inline">Search archive</span>
-            <kbd className="hidden lg:inline-flex text-[10px] bg-white border border-slate-200 px-1 py-0.5 rounded text-slate-500 font-sans">
+            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="whitespace-nowrap hidden md:inline">Search archive</span>
+            <kbd className="hidden xl:inline-flex text-[10px] bg-white border border-slate-200 px-1 py-0.5 rounded text-slate-500 font-sans leading-none">
               ⌘K
             </kbd>
           </button>
 
           {/* Role Persona Switcher Pill */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               onClick={() => setRoleDropdownOpen(!roleDropdownOpen)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/80 text-xs font-semibold text-slate-700 transition-colors"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/80 text-xs font-semibold text-slate-700 transition-colors shrink-0 whitespace-nowrap"
               title="Switch role persona for testing"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>{roleLabels[user.role]}</span>
-              <ChevronDown className="w-3 h-3 text-slate-400" />
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <span className="whitespace-nowrap">{roleLabels[user.role]}</span>
+              <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
             </button>
 
             {roleDropdownOpen && (
@@ -206,44 +201,46 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
                       })
                     }}
                     className={cn(
-                      'w-full text-left px-3 py-1.5 text-xs font-medium flex items-center justify-between transition-colors',
+                      'w-full text-left px-3 py-1.5 text-xs font-medium flex items-center justify-between transition-colors whitespace-nowrap',
                       user.role === r
                         ? 'bg-cws-green/10 text-cws-green font-bold'
                         : 'text-slate-700 hover:bg-slate-50'
                     )}
                   >
                     <span className="capitalize">{r}</span>
-                    {user.role === r && <CheckCircle2 className="w-3.5 h-3.5 text-cws-green" />}
+                    {user.role === r && <CheckCircle2 className="w-3.5 h-3.5 text-cws-green shrink-0" />}
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Distinct Dark Capsule Pill CTA Button — Matching 'Request A Demo' in reference image */}
+          {/* Dark Capsule Pill CTA Button — Matching 'Request A Demo' in reference image */}
           {permissions.canSyncDrive ? (
             <button
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}
-              className="inline-flex items-center gap-2 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 text-cws-yellow ${syncMutation.isPending ? 'animate-spin' : ''}`}
+                className={`w-3.5 h-3.5 text-cws-yellow shrink-0 ${syncMutation.isPending ? 'animate-spin' : ''}`}
               />
-              <span>{syncMutation.isPending ? 'Syncing...' : 'Sync Drive'}</span>
+              <span className="whitespace-nowrap">
+                {syncMutation.isPending ? 'Syncing...' : 'Sync Drive'}
+              </span>
             </button>
           ) : (
             <Link
               to="/media"
-              className="inline-flex items-center gap-2 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2 transition-all shadow-subtle hover:shadow-card active:scale-98"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 shrink-0 whitespace-nowrap"
             >
-              <span>Explore Archive</span>
+              <span className="whitespace-nowrap">Explore Archive</span>
             </Link>
           )}
         </div>
 
-        {/* Mobile Hamburger Button */}
-        <div className="flex items-center gap-2 lg:hidden">
+        {/* Mobile Controls */}
+        <div className="flex items-center gap-1.5 lg:hidden shrink-0">
           <button
             onClick={onOpenGlobalSearch}
             className="p-2 text-slate-500 hover:text-cws-navy rounded-lg"
@@ -261,7 +258,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
         </div>
       </div>
 
-      {/* Mobile Drawer Navigation */}
+      {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
         <div className="lg:hidden border-t border-slate-100 bg-white px-4 pt-3 pb-6 space-y-3 shadow-elevated animate-in slide-in-from-top-2 duration-150">
           <div className="space-y-1">
@@ -272,7 +269,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
                 onClick={() => setMobileMenuOpen(false)}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors',
+                    'flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap',
                     isActive
                       ? 'bg-cws-navy text-white font-semibold'
                       : 'text-slate-700 hover:bg-slate-50'
@@ -302,7 +299,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
                     setMobileMenuOpen(false)
                   }}
                   className={cn(
-                    'py-1.5 rounded-lg font-semibold text-center capitalize transition-colors',
+                    'py-1.5 rounded-lg font-semibold text-center capitalize transition-colors whitespace-nowrap',
                     user.role === r
                       ? 'bg-cws-green text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -320,7 +317,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
                   setMobileMenuOpen(false)
                 }}
                 disabled={syncMutation.isPending}
-                className="w-full flex items-center justify-center gap-2 rounded-full bg-cws-navy text-white text-xs font-semibold py-2.5 mt-2"
+                className="w-full flex items-center justify-center gap-2 rounded-full bg-cws-navy text-white text-xs font-semibold py-2.5 mt-2 whitespace-nowrap"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
                 <span>{syncMutation.isPending ? 'Syncing...' : 'Sync Google Drive'}</span>
