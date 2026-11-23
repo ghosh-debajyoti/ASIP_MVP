@@ -1,13 +1,11 @@
 import React, { useState } from 'react'
 import { Outlet } from 'react-router-dom'
-import { Sidebar } from './Sidebar'
-import { Header } from './Header'
+import { Navbar } from './Navbar'
 import { DemoBanner } from './DemoBanner'
 import { ToastContainer } from './ToastContainer'
 import { GlobalSearchModal } from './GlobalSearchModal'
 
 export const AppLayout: React.FC = () => {
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false)
 
   return (
@@ -15,25 +13,13 @@ export const AppLayout: React.FC = () => {
       {/* Top Banner for Demonstration Data */}
       <DemoBanner />
 
-      <div className="flex-1 flex w-full">
-        {/* Persistent Sidebar */}
-        <Sidebar
-          isMobileOpen={isMobileSidebarOpen}
-          onCloseMobile={() => setIsMobileSidebarOpen(false)}
-        />
+      {/* WellBridge-Inspired Top Navbar */}
+      <Navbar onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)} />
 
-        {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-w-0">
-          <Header
-            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-            onOpenGlobalSearch={() => setIsGlobalSearchOpen(true)}
-          />
-
-          <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-            <Outlet />
-          </main>
-        </div>
-      </div>
+      {/* Main Content Area */}
+      <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <Outlet />
+      </main>
 
       {/* Global Search Dialog */}
       <GlobalSearchModal
