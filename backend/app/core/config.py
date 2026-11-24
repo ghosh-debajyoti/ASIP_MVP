@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "sqlite:///./cws_archive.db"
 
+    # Redis & Background Processing
+    REDIS_URL: str = "redis://localhost:6379/0"
+
     # Google OAuth
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""

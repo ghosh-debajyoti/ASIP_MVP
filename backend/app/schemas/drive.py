@@ -106,3 +106,29 @@ class DriveSyncHistoryItem(BaseModel):
     files_skipped: int = 0
     triggered_by: Optional[str] = None
     error_details: Optional[str] = None
+
+
+class BackgroundJobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    job_type: str
+    status: str
+    progress: int = 0
+    files_scanned: int = 0
+    files_added: int = 0
+    files_updated: int = 0
+    files_deleted: int = 0
+    retry_count: int = 0
+    max_retries: int = 3
+    error_message: Optional[str] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    created_at: str
+
+
+class BackgroundJobListResponse(BaseModel):
+    jobs: List[BackgroundJobResponse]
+    total: int
+    success: bool = True
+

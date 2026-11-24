@@ -1,0 +1,15 @@
+{
+  "name": "cws-smart-archive-worker",
+  "version": "1.0.0",
+  "description": "BullMQ + Redis Background Processing Worker for CWS SMART ARCHIVE",
+  "main": "worker.js",
+  "type": "module",
+  "scripts": {
+    "start": "node worker.js"
+  },
+  "dependencies": {
+    "bullmq": "^5.34.0",
+    "ioredis": "^5.4.2",
+    "dotenv": "^16.4.7"
+  }
+}

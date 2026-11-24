@@ -179,3 +179,25 @@ class RealGoogleDriveAdapter(BaseDriveAdapter):
             "next_page_token": res.get("next_page_token"),
             "total_scanned": res.get("total_count", 0),
         }
+
+    def get_start_page_token(self) -> str:
+        if not self.service:
+            raise ConnectionError("Google Drive service client is not connected.")
+        res = self.service.changes().getStartPageToken().execute()
+        return res.get("startPageToken", "gdrive_start_token")
+
+    def list_changes(self, page_token: str, page_size: int = 100) -> Dict[str, Any]:
+        if not self.service:
+            raise ConnectionError("Google Drive service client is not connected.")
+        fields = "nextPageToken, newStartPageToken, changes(fileId, removed, file(id, name, mimeType, trashed, size, createdTime, modifiedTime, thumbnailLink, webViewLink, md5Checksum))"
+        res = self.service.changes().list(
+            pageToken=page_token,
+            pageSize=page_size,
+            includeRemoved=True,
+            fields=fields,
+        ).execute()
+        return {
+            "changes": res.get("changes", []),
+            "next_page_token": res.get("nextPageToken"),
+            "new_start_page_token": res.get("newStartPageToken"),
+        }

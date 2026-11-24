@@ -13,6 +13,8 @@ from app.schemas.drive import (
     DriveFilesListResponse,
     DriveImportRequest,
     DriveImportResponse,
+    BackgroundJobResponse,
+    BackgroundJobListResponse,
 )
 from app.services.drive.drive_indexer import DriveIndexerService
 from app.services.drive.multiuser_drive_service import MultiUserDriveService
@@ -262,3 +264,51 @@ def trigger_drive_synchronisation(
     Discovers newly added media files without modifying original Drive files.
     """
     return DriveIndexerService.perform_sync(db, current_user, sync_type="manual")
+
+
+@router.get("/jobs", response_model=BackgroundJobListResponse)
+def list_background_jobs(
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Lists background processing and sync jobs for the authenticated user."""
+    from app.services.queue.job_service import JobService
+    jobs = JobService.list_user_jobs(db, current_user, limit=limit)
+    return BackgroundJobListResponse(
+        jobs=[BackgroundJobResponse(**j) for j in jobs],
+        total=len(jobs),
+        success=True,
+    )
+
+
+@router.get("/jobs/{job_id}", response_model=BackgroundJobResponse)
+def get_background_job_status(
+    job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Retrieves status, progress (0-100%), and metrics for a specific background job."""
+    from app.services.queue.job_service import JobService
+    from app.core.exceptions import NotFoundException
+    status_data = JobService.get_job_status(db, job_id, current_user)
+    if not status_data:
+        raise NotFoundException(resource="BackgroundJob", identifier=job_id)
+    return BackgroundJobResponse(**status_data)
+
+
+@router.post("/jobs/{job_id}/retry", response_model=BackgroundJobResponse)
+def retry_failed_background_job(
+    job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor"])),
+):
+    """Retries a failed background job with exponential backoff."""
+    from app.services.queue.job_service import JobService
+    from app.core.exceptions import NotFoundException
+    try:
+        retried = JobService.retry_failed_job(db, job_id, current_user)
+        status_data = JobService.get_job_status(db, retried.id, current_user)
+        return BackgroundJobResponse(**status_data)
+    except ValueError:
+        raise NotFoundException(resource="BackgroundJob", identifier=job_id)

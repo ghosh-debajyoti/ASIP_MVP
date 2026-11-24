@@ -39,6 +39,13 @@ def run_schema_migrations(engine: Engine):
                     if "is_shared" not in media_cols:
                         conn.exec_driver_sql("ALTER TABLE media ADD COLUMN is_shared BOOLEAN DEFAULT 0")
 
+                # Inspect drive_connections table
+                res_drive = conn.exec_driver_sql("PRAGMA table_info(drive_connections)").fetchall()
+                drive_cols = {row[1] for row in res_drive}
+                if drive_cols:
+                    if "start_page_token" not in drive_cols:
+                        conn.exec_driver_sql("ALTER TABLE drive_connections ADD COLUMN start_page_token VARCHAR(255)")
+
                 conn.commit()
 
             elif dialect in ("postgresql", "postgres"):
@@ -51,6 +58,8 @@ def run_schema_migrations(engine: Engine):
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS owner_user_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS drive_connection_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS is_shared BOOLEAN DEFAULT FALSE")
+
+                conn.exec_driver_sql("ALTER TABLE drive_connections ADD COLUMN IF NOT EXISTS start_page_token VARCHAR(255)")
                 conn.commit()
         except Exception as e:
             logger.warning(f"Schema migration notice (harmless if fresh database): {e}")
