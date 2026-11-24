@@ -243,7 +243,7 @@ export const Settings: React.FC = () => {
       {/* Application Information */}
       <div className="text-center text-xs text-cws-text-muted space-y-1 pb-4">
         <p className="font-semibold text-slate-600">
-          Find Anything CWS — Drive-Connected Intelligent Media & Information Discovery Platform
+          CWS SMART ARCHIVE — Drive-Connected Intelligent Media & Information Discovery Platform
         </p>
         <p>Built for Centre for Wildlife Studies (CWS) • Version 1.0.0-MVP</p>
       </div>

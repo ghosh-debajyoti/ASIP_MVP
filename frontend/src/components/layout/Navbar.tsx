@@ -58,21 +58,23 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
   })
 
   const navLinks = [
-    { to: '/dashboard', label: 'Dashboard' },
-    { to: '/media', label: 'Media Library' },
+    { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard' },
+    { to: '/media', label: 'Media Library', shortLabel: 'Media' },
     {
       to: '/ai-review',
       label: 'AI Tag Review',
+      shortLabel: 'AI Review',
       badge: stats?.pending_reviews ? stats.pending_reviews : undefined,
     },
     {
       to: '/facts',
       label: 'Approved Facts',
+      shortLabel: 'Facts',
       badge: stats?.facts_awaiting_approval ? stats.facts_awaiting_approval : undefined,
       badgeColor: 'warning',
     },
-    { to: '/activity', label: 'Activity Log' },
-    { to: '/settings', label: 'Settings' },
+    { to: '/activity', label: 'Activity Log', shortLabel: 'Activity' },
+    { to: '/settings', label: 'Settings', shortLabel: 'Settings' },
   ]
 
   const roleLabels: Record<UserRole, string> = {
@@ -84,7 +86,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200/80 shadow-[0_2px_10px_-3px_rgba(16,43,70,0.05)] select-none">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 sm:h-18 flex items-center justify-between gap-2 lg:gap-4">
+      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 xl:gap-4">
         {/* Left: Brand Identity & Floral Emblem */}
         <Link
           to="/dashboard"
@@ -104,24 +106,21 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
           </div>
 
           <div className="flex items-center gap-1.5 whitespace-nowrap leading-none">
-            <span className="font-bold text-cws-navy text-base sm:text-lg tracking-tight whitespace-nowrap">
-              Find Anything
-            </span>
-            <span className="text-cws-green font-extrabold text-xs px-1.5 py-0.5 rounded-md bg-cws-green/10 border border-cws-green/20 whitespace-nowrap">
-              CWS
+            <span className="font-extrabold text-cws-navy text-base sm:text-lg tracking-tight whitespace-nowrap">
+              CWS SMART ARCHIVE
             </span>
           </div>
         </Link>
 
-        {/* Center: Navigation Links — Strictly Single Line & Perfectly Aligned */}
-        <nav className="hidden lg:flex items-center gap-4 xl:gap-6 2xl:gap-7 h-full">
+        {/* Center: Navigation Links — Responsive Labels and Compact Spacing */}
+        <nav className="hidden lg:flex items-center gap-1 xl:gap-2.5 2xl:gap-5 h-full">
           {navLinks.map(link => (
             <NavLink
               key={link.to}
               to={link.to}
               className={({ isActive }) =>
                 cn(
-                  'h-16 sm:h-18 flex items-center text-xs xl:text-sm font-medium transition-colors relative whitespace-nowrap leading-none px-1',
+                  'h-16 flex items-center text-xs xl:text-sm font-medium transition-colors relative whitespace-nowrap leading-none px-2 xl:px-2.5',
                   isActive
                     ? 'text-cws-navy font-semibold'
                     : 'text-slate-600 hover:text-cws-navy'
@@ -130,7 +129,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
             >
               {({ isActive }) => (
                 <div className="flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="whitespace-nowrap">{link.label}</span>
+                  <span className="whitespace-nowrap hidden 2xl:inline">{link.label}</span>
+                  <span className="whitespace-nowrap 2xl:hidden">{link.shortLabel}</span>
                   {link.badge !== undefined && (
                     <span
                       className={cn(
@@ -145,7 +145,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
                   )}
                   {/* Subtle active underline at the bottom border of header */}
                   {isActive && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-cws-navy rounded-t-full" />
+                    <span className="absolute bottom-0 left-1 right-1 h-[2.5px] bg-cws-navy rounded-t-full" />
                   )}
                 </div>
               )}
@@ -154,16 +154,16 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
         </nav>
 
         {/* Right Section: Quick Search, Role Switcher & Dark Capsule Pill CTA */}
-        <div className="hidden sm:flex items-center gap-2 lg:gap-3 shrink-0">
+        <div className="hidden sm:flex items-center gap-1.5 xl:gap-2.5 shrink-0">
           {/* Quick Search Trigger Pill */}
           <button
             onClick={onOpenGlobalSearch}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs text-slate-500 hover:bg-slate-100 hover:text-cws-navy hover:border-slate-300 transition-all shadow-xs shrink-0 whitespace-nowrap"
+            className="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-xs text-slate-500 hover:bg-slate-100 hover:text-cws-navy hover:border-slate-300 transition-all shadow-xs shrink-0 whitespace-nowrap"
             title="Global Search across Media and Approved Facts"
           >
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="whitespace-nowrap hidden md:inline">Search archive</span>
-            <kbd className="hidden xl:inline-flex text-[10px] bg-white border border-slate-200 px-1 py-0.5 rounded text-slate-500 font-sans leading-none">
+            <span className="whitespace-nowrap hidden xl:inline">Search archive</span>
+            <kbd className="hidden xl:inline-flex text-[10px] bg-white border border-slate-200 px-1 py-0.5 rounded text-slate-400 font-sans leading-none ml-0.5">
               ⌘K
             </kbd>
           </button>
@@ -220,7 +220,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
             <button
               onClick={() => syncMutation.mutate()}
               disabled={syncMutation.isPending}
-              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 disabled:opacity-50 shrink-0 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-3.5 xl:px-4 py-1.5 xl:py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 text-cws-yellow shrink-0 ${syncMutation.isPending ? 'animate-spin' : ''}`}
@@ -232,7 +232,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
           ) : (
             <Link
               to="/media"
-              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-4 sm:px-5 py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 shrink-0 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-cws-navy hover:bg-cws-navy-900 text-white text-xs sm:text-sm font-semibold px-3.5 xl:px-4 py-1.5 xl:py-2 transition-all shadow-subtle hover:shadow-card active:scale-98 shrink-0 whitespace-nowrap"
             >
               <span className="whitespace-nowrap">Explore Archive</span>
             </Link>

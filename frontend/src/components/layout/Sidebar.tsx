@@ -117,10 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isMobileOpen, onCloseMobile })
             {!collapsed && (
               <div className="leading-tight">
                 <div className="font-bold text-white text-base tracking-tight flex items-center gap-1.5">
-                  <span>Find Anything</span>
-                  <span className="text-cws-yellow font-black text-xs px-1.5 py-0.5 rounded bg-cws-yellow/20 border border-cws-yellow/30">
-                    CWS
-                  </span>
+                  <span>CWS SMART ARCHIVE</span>
                 </div>
                 <div className="text-[11px] text-slate-400 font-medium tracking-wide">
                   Centre for Wildlife Studies

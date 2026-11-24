@@ -1,4 +1,4 @@
-# Find Anything CWS
+# CWS SMART ARCHIVE
 ### Drive-Connected Intelligent Media & Information Discovery Platform
 **Centre for Wildlife Studies (CWS)**  
 *Product Type:* Web Application (MVP / Prototype)  
@@ -8,7 +8,7 @@
 
 ## 1. Project Overview
 
-Find Anything CWS is a modern, responsive web application that creates a searchable discovery layer over CWS's existing Google Drive media archive and institutional records.
+CWS SMART ARCHIVE is a modern, responsive web application that creates a searchable discovery layer over CWS's existing Google Drive media archive and institutional records.
 
 ### Core Product Principle
 > **Google Drive remains the original storage system.**  

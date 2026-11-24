@@ -84,7 +84,7 @@ export const Dashboard: React.FC = () => {
             <span>Centre for Wildlife Studies Media Layer</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            Welcome to Find Anything CWS
+            Welcome to CWS SMART ARCHIVE
           </h1>
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
             Intelligent discovery over CWS's Google Drive archive. Search wildlife photographs,

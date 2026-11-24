@@ -11,7 +11,7 @@ export const NotFound: React.FC = () => {
       </div>
       <h1 className="text-2xl font-bold text-cws-navy">Page Not Found</h1>
       <p className="text-sm text-cws-text-secondary max-w-sm">
-        The requested URL was not found in Find Anything CWS.
+        The requested URL was not found in CWS SMART ARCHIVE.
       </p>
       <Link to="/dashboard">
         <Button variant="primary">Return to Dashboard</Button>
