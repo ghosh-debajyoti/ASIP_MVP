@@ -1,6 +1,22 @@
 export type MediaType = 'image' | 'video'
 export type ReviewStatus = 'pending' | 'verified'
 export type UsageRightsStatus = 'known' | 'unknown' | 'restricted'
+export type StorageSource = 'google_drive' | 'box'
+
+export const AI_CATEGORIES = [
+  'Research Friendly',
+  'Social Media Friendly',
+  'Professional',
+  'Educational',
+  'Marketing & Advertising',
+  'Personal',
+  'Nature & Wildlife',
+  'Documents & Screenshots',
+  'Events & Photography',
+  'Creative & Design',
+] as const
+
+export type AICategory = typeof AI_CATEGORIES[number]
 
 export interface TagSuggestion {
   id: string
@@ -40,10 +56,21 @@ export interface MediaItem {
   consent_status?: string
   created_at: string
   updated_at: string
+  // AI classification & Cloud Storage extensions
+  drive_thumbnail_link?: string
+  categories?: string[]
+  ai_confidence?: number
+  detected_objects?: string[]
+  visual_elements?: string[]
+  ai_description?: string
+  storage_source?: StorageSource
+  is_favourite?: boolean
 }
 
 export interface MediaFilterParams {
   search?: string
+  category?: string
+  storageSource?: StorageSource | 'all'
   mediaType?: MediaType | 'all'
   species?: string
   location?: string
@@ -53,7 +80,9 @@ export interface MediaFilterParams {
   programme?: string
   reviewStatus?: ReviewStatus | 'all'
   usageRights?: UsageRightsStatus | 'all'
-  sortBy?: 'newest_capture' | 'oldest_capture' | 'recently_indexed' | 'name_asc'
+  sortBy?: 'recently_added' | 'recently_indexed' | 'oldest_first' | 'oldest_capture' | 'most_relevant' | 'highest_confidence' | 'newest_capture' | 'name_asc'
+  searchMode?: 'all' | 'visual' | 'natural' | 'keyword' | 'nlp'
+  favouriteOnly?: boolean
   page?: number
   pageSize?: number
 }

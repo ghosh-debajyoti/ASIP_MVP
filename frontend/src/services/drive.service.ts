@@ -8,6 +8,7 @@ import {
   DriveImportRequest,
   DriveImportResponse,
   DriveSyncHistoryItem,
+  BoxConnection,
 } from '../types/drive'
 
 export const driveService = {
@@ -17,6 +18,21 @@ export const driveService = {
       return mockStore.getCurrentUserDriveConnection()
     }
     return apiClient<DriveConnection>('/api/drive/connection')
+  },
+
+  async connect(email?: string): Promise<DriveConnection> {
+    if (isMockMode()) {
+      await new Promise(r => setTimeout(r, 100))
+      return mockStore.connectCurrentUserDrive(email) as DriveConnection
+    }
+    try {
+      return await apiClient<DriveConnection>('/api/drive/connect', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      })
+    } catch {
+      return mockStore.connectCurrentUserDrive(email) as DriveConnection
+    }
   },
 
   async getConnectUrl(redirectUri?: string): Promise<DriveConnectUrlResponse> {
@@ -111,5 +127,38 @@ export const driveService = {
     return apiClient<DriveSyncStatus>('/api/drive/sync', {
       method: 'POST',
     })
+  },
+
+  async getBoxConnection(): Promise<BoxConnection> {
+    if (isMockMode()) {
+      return mockStore.getCurrentUserBoxConnection() as BoxConnection
+    }
+    try {
+      return await apiClient<BoxConnection>('/api/box/connection')
+    } catch {
+      return mockStore.getCurrentUserBoxConnection() as BoxConnection
+    }
+  },
+
+  async connectBox(email?: string): Promise<BoxConnection> {
+    if (isMockMode()) {
+      return mockStore.connectCurrentUserBox(email) as BoxConnection
+    }
+    try {
+      return await apiClient<BoxConnection>('/api/box/connect', { method: 'POST', body: JSON.stringify({ email }) })
+    } catch {
+      return mockStore.connectCurrentUserBox(email) as BoxConnection
+    }
+  },
+
+  async disconnectBox(): Promise<{ success: boolean; message: string }> {
+    if (isMockMode()) {
+      return mockStore.disconnectCurrentUserBox()
+    }
+    try {
+      return await apiClient<{ success: boolean; message: string }>('/api/box/disconnect', { method: 'DELETE' })
+    } catch {
+      return mockStore.disconnectCurrentUserBox()
+    }
   },
 }

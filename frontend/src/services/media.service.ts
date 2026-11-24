@@ -10,6 +10,10 @@ export const mediaService = {
     }
     const query = new URLSearchParams()
     if (params?.search) query.append('search', params.search)
+    if (params?.searchMode) query.append('search_mode', params.searchMode)
+    if (params?.category && params.category !== 'all') query.append('category', params.category)
+    if (params?.storageSource && params.storageSource !== 'all') query.append('storage_source', params.storageSource)
+    if (params?.favouriteOnly) query.append('favourite_only', 'true')
     if (params?.mediaType) query.append('media_type', params.mediaType)
     if (params?.species) query.append('species', params.species)
     if (params?.location) query.append('location', params.location)

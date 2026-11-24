@@ -33,4 +33,5 @@ export interface ActivityFilterParams {
   action?: string
   dateFrom?: string
   dateTo?: string
+  pageSize?: number
 }

@@ -20,6 +20,21 @@ export interface DashboardStats {
   facts_awaiting_approval: number
   outdated_facts: number
   last_sync_timestamp?: string
+  // AI Image Classification stats
+  total_images?: number
+  ai_classified?: number
+  unclassified?: number
+  categories_detected?: number
+}
+
+export interface BoxConnection {
+  connected: boolean
+  box_email?: string
+  connected_email?: string
+  connection_status: 'active' | 'disconnected' | 'expired'
+  connected_at?: string
+  last_synced_at?: string
+  last_sync?: string
 }
 
 export interface DriveConnection {
@@ -27,10 +42,12 @@ export interface DriveConnection {
   connection_id?: string
   google_user_id?: string
   google_email?: string
+  connected_email?: string
   profile_picture?: string
   connection_status: 'active' | 'disconnected' | 'expired'
   connected_at?: string
   last_synced_at?: string
+  last_sync?: string
   is_cws_shared?: boolean
   configured: boolean
   setup_guide?: string

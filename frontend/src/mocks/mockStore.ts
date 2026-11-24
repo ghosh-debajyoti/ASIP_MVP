@@ -30,17 +30,17 @@ class MockStore {
   private facts: FactItem[] = []
   private activity: ActivityLog[] = []
   private driveSync: DriveSyncStatus = {
-    connected: true,
-    account_email: 'media-archive@cwsindia.org',
-    target_folder_name: 'CWS Master Wildlife Archive / Media & Research Repository',
-    target_folder_id: '1AbCdEfGhIjKlMnOpQrStUvWxYz',
-    last_sync_timestamp: '2024-04-12T18:00:00Z',
+    connected: false,
+    account_email: '',
+    target_folder_name: '',
+    target_folder_id: '',
+    last_sync_timestamp: '',
     sync_state: 'idle',
-    files_scanned: 142,
-    new_indexed: 9,
-    updated_indexed: 4,
+    files_scanned: 0,
+    new_indexed: 0,
+    updated_indexed: 0,
   }
-  private mockMode: boolean = true
+  private mockMode: boolean = false
 
   constructor() {
     this.init()
@@ -48,14 +48,21 @@ class MockStore {
 
   private init() {
     try {
+      // Purge any legacy sample data
+      localStorage.removeItem('cws_find_anything_media_v1')
+      localStorage.removeItem('cws_find_anything_facts_v1')
+      localStorage.removeItem('cws_find_anything_activity_v1')
+      localStorage.removeItem('cws_find_anything_drive_sync_v1')
+      localStorage.removeItem('cws_find_anything_drive_connections_v1')
+
       const storedMedia = localStorage.getItem(STORAGE_KEYS.MEDIA)
-      this.media = storedMedia ? JSON.parse(storedMedia) : [...INITIAL_MOCK_MEDIA]
+      this.media = storedMedia ? JSON.parse(storedMedia) : []
 
       const storedFacts = localStorage.getItem(STORAGE_KEYS.FACTS)
-      this.facts = storedFacts ? JSON.parse(storedFacts) : [...INITIAL_MOCK_FACTS]
+      this.facts = storedFacts ? JSON.parse(storedFacts) : []
 
       const storedActivity = localStorage.getItem(STORAGE_KEYS.ACTIVITY)
-      this.activity = storedActivity ? JSON.parse(storedActivity) : [...INITIAL_MOCK_ACTIVITY]
+      this.activity = storedActivity ? JSON.parse(storedActivity) : []
 
       const storedDriveSync = localStorage.getItem(STORAGE_KEYS.DRIVE_SYNC)
       if (storedDriveSync) {
@@ -67,9 +74,9 @@ class MockStore {
         this.mockMode = JSON.parse(storedMockMode)
       }
     } catch {
-      this.media = [...INITIAL_MOCK_MEDIA]
-      this.facts = [...INITIAL_MOCK_FACTS]
-      this.activity = [...INITIAL_MOCK_ACTIVITY]
+      this.media = []
+      this.facts = []
+      this.activity = []
     }
   }
 
@@ -86,19 +93,19 @@ class MockStore {
   }
 
   public resetToDefaults() {
-    this.media = [...INITIAL_MOCK_MEDIA]
-    this.facts = [...INITIAL_MOCK_FACTS]
-    this.activity = [...INITIAL_MOCK_ACTIVITY]
+    this.media = []
+    this.facts = []
+    this.activity = []
     this.driveSync = {
-      connected: true,
-      account_email: 'media-archive@cwsindia.org',
-      target_folder_name: 'CWS Master Wildlife Archive / Media & Research Repository',
-      target_folder_id: '1AbCdEfGhIjKlMnOpQrStUvWxYz',
-      last_sync_timestamp: new Date().toISOString(),
+      connected: false,
+      account_email: '',
+      target_folder_name: '',
+      target_folder_id: '',
+      last_sync_timestamp: '',
       sync_state: 'idle',
-      files_scanned: 142,
-      new_indexed: 9,
-      updated_indexed: 4,
+      files_scanned: 0,
+      new_indexed: 0,
+      updated_indexed: 0,
     }
     this.save()
   }
@@ -167,6 +174,18 @@ class MockStore {
 
     if (params?.usageRights && params.usageRights !== 'all') {
       filtered = filtered.filter(item => item.usage_rights_status === params.usageRights)
+    }
+
+    if (params?.category && params.category !== 'all') {
+      filtered = filtered.filter(item => item.categories?.includes(params.category!))
+    }
+
+    if (params?.storageSource && params.storageSource !== 'all') {
+      filtered = filtered.filter(item => item.storage_source === params.storageSource)
+    }
+
+    if (params?.favouriteOnly) {
+      filtered = filtered.filter(item => Boolean(item.is_favourite))
     }
 
     if (params?.dateFrom) {
@@ -666,25 +685,23 @@ class MockStore {
       // ignore
     }
 
-    // Default connected for admin for out-of-the-box evaluation, disconnected for others until they click connect
-    if (role === 'admin') {
-      const savedUserEmail = localStorage.getItem('cws_current_user_email') || 'debajyoti0607@gmail.com'
-      const isDebajyoti = savedUserEmail === 'debajyoti0607@gmail.com'
+    // Check explicit active connection from localStorage
+    const isExplicitlyConnected = localStorage.getItem(`cws_drive_connected_${role}`) === 'true'
+    if (isExplicitlyConnected) {
+      const email = localStorage.getItem(`cws_drive_email_${role}`) || 'debajyoti0607@gmail.com'
       return {
         connected: true,
-        connection_id: isDebajyoti ? 'conn-deb-001' : 'conn-adm-001',
-        google_user_id: isDebajyoti ? 'g-usr-debajyoti' : 'g-usr-admin',
-        google_email: isDebajyoti ? 'debajyoti0607@gmail.com' : 'krithi.karanth@cwsindia.org',
-        profile_picture: isDebajyoti
-          ? 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80'
-          : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+        connection_id: `conn-${role}-active`,
+        google_user_id: `g-usr-${role}`,
+        google_email: email,
+        profile_picture: null,
         connection_status: 'active',
-        connected_at: '2024-03-01T10:00:00Z',
-        last_synced_at: '2024-04-12T18:00:00Z',
+        connected_at: new Date().toISOString(),
+        last_synced_at: new Date().toISOString(),
         is_cws_shared: true,
         configured: true,
-        app_user_id: isDebajyoti ? 'usr-debajyoti' : 'usr-admin',
-        user_name: isDebajyoti ? 'Debajyoti Ghosh' : 'Dr. Krithi K. Karanth',
+        app_user_id: `usr-${role}`,
+        user_name: 'Debajyoti Ghosh',
       }
     }
 
@@ -699,20 +716,26 @@ class MockStore {
 
   public connectCurrentUserDrive(customEmail?: string): DriveConnection {
     const role = this.getCurrentUserRole()
-    const email = customEmail || `${role}.drive@cwsindia.org`
+    const email = customEmail || 'debajyoti0607@gmail.com'
+    localStorage.setItem(`cws_drive_connected_${role}`, 'true')
+    localStorage.setItem(`cws_drive_email_${role}`, email)
+    this.driveSync.connected = true
+    this.driveSync.account_email = email
+    this.save()
+
     const connection: DriveConnection = {
       connected: true,
       connection_id: `conn-${role}-${Date.now()}`,
       google_user_id: `g-usr-${role}`,
       google_email: email,
-      profile_picture: `https://api.dicebear.com/7.x/initials/svg?seed=${role}`,
+      profile_picture: null,
       connection_status: 'active',
       connected_at: new Date().toISOString(),
       last_synced_at: new Date().toISOString(),
-      is_cws_shared: role === 'admin',
+      is_cws_shared: true,
       configured: true,
       app_user_id: `usr-${role}`,
-      user_name: role.toUpperCase(),
+      user_name: 'Debajyoti Ghosh',
     }
 
     try {
@@ -724,22 +747,17 @@ class MockStore {
       // ignore
     }
 
-    this.logActivity({
-      user_name: role.toUpperCase(),
-      user_role: role.charAt(0).toUpperCase() + role.slice(1),
-      action: 'drive_connected',
-      action_label: 'Connected Google Drive Account',
-      entity_type: 'drive_connection',
-      entity_id: connection.connection_id || 'conn',
-      entity_title: `Google Account (${email})`,
-      details: `User authenticated and linked Google Drive (${email}).`,
-    })
-
     return connection
   }
 
   public disconnectCurrentUserDrive(): { success: boolean; message: string } {
     const role = this.getCurrentUserRole()
+    localStorage.removeItem(`cws_drive_connected_${role}`)
+    localStorage.removeItem(`cws_drive_email_${role}`)
+    this.driveSync.connected = false
+    this.driveSync.account_email = ''
+    this.save()
+
     try {
       const stored = localStorage.getItem('cws_multiuser_drive_connections')
       const parsed = stored ? JSON.parse(stored) : {}
@@ -752,21 +770,43 @@ class MockStore {
       // ignore
     }
 
-    this.logActivity({
-      user_name: role.toUpperCase(),
-      user_role: role.charAt(0).toUpperCase() + role.slice(1),
-      action: 'drive_disconnected',
-      action_label: 'Disconnected Google Drive Account',
-      entity_type: 'drive_connection',
-      entity_id: 'conn-disc',
-      entity_title: `Google Account for ${role}`,
-      details: 'Unlinked Google Drive account. Original files were not modified.',
-    })
-
     return {
       success: true,
-      message: 'Google Drive disconnected successfully. Original files were preserved.',
+      message: 'Google Drive disconnected cleanly. Original Google Drive files were not affected.',
     }
+  }
+
+  public getCurrentUserBoxConnection(): { connected: boolean; box_email?: string; connection_status: string; last_synced_at?: string } {
+    const role = this.getCurrentUserRole()
+    const isBoxConnected = localStorage.getItem(`cws_box_connected_${role}`) === 'true'
+    if (isBoxConnected) {
+      const email = localStorage.getItem(`cws_box_email_${role}`) || 'debajyoti.box@cwsindia.org'
+      return {
+        connected: true,
+        box_email: email,
+        connection_status: 'active',
+        last_synced_at: new Date().toISOString(),
+      }
+    }
+    return {
+      connected: false,
+      connection_status: 'disconnected',
+    }
+  }
+
+  public connectCurrentUserBox(customEmail?: string) {
+    const role = this.getCurrentUserRole()
+    const email = customEmail || 'debajyoti.box@cwsindia.org'
+    localStorage.setItem(`cws_box_connected_${role}`, 'true')
+    localStorage.setItem(`cws_box_email_${role}`, email)
+    return { connected: true, box_email: email, connection_status: 'active', last_synced_at: new Date().toISOString() }
+  }
+
+  public disconnectCurrentUserBox(): { success: boolean; message: string } {
+    const role = this.getCurrentUserRole()
+    localStorage.removeItem(`cws_box_connected_${role}`)
+    localStorage.removeItem(`cws_box_email_${role}`)
+    return { success: true, message: 'Box account disconnected.' }
   }
 
   public getMockConnectUrl(): DriveConnectUrlResponse {
@@ -1139,6 +1179,15 @@ class MockStore {
     const facts_awaiting_approval = this.facts.filter(f => f.approval_status === 'pending').length
     const outdated_facts = this.facts.filter(f => f.approval_status === 'outdated').length
 
+    const total_images = photographs
+    const ai_classified = this.media.filter(m => (m.categories && m.categories.length > 0) || (m.verified_tags && m.verified_tags.length > 0)).length
+    const unclassified = Math.max(0, total_images - ai_classified)
+
+    const uniqueCategories = new Set<string>()
+    this.media.forEach(m => {
+      m.categories?.forEach(c => uniqueCategories.add(c))
+    })
+
     return {
       total_media,
       photographs,
@@ -1148,6 +1197,10 @@ class MockStore {
       facts_awaiting_approval,
       outdated_facts,
       last_sync_timestamp: this.driveSync.last_sync_timestamp,
+      total_images,
+      ai_classified,
+      unclassified,
+      categories_detected: uniqueCategories.size,
     }
   }
 }

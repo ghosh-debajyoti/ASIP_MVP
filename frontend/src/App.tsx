@@ -9,13 +9,9 @@ import { AppLayout } from './components/layout/AppLayout'
 import { Dashboard } from './pages/Dashboard'
 import { MediaLibrary } from './pages/MediaLibrary'
 import { MediaDetails } from './pages/MediaDetails'
-import { AIReview } from './pages/AIReview'
-import { FactsRegister } from './pages/FactsRegister'
-import { FactDetails } from './pages/FactDetails'
-import { FactForm } from './pages/FactForm'
 import { Activity } from './pages/Activity'
 import { Settings } from './pages/Settings'
-import { DrivePage } from './pages/DrivePage'
+import { Profile } from './pages/Profile'
 import { NotFound } from './pages/NotFound'
 
 const queryClient = new QueryClient({
@@ -36,18 +32,21 @@ export const App: React.FC = () => {
           <BrowserRouter>
             <Routes>
               <Route element={<AppLayout />}>
+                {/* 5 Core Top-Level Routes */}
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/media" element={<MediaLibrary />} />
                 <Route path="/media/:id" element={<MediaDetails />} />
-                <Route path="/ai-review" element={<AIReview />} />
-                <Route path="/facts" element={<FactsRegister />} />
-                <Route path="/facts/new" element={<FactForm />} />
-                <Route path="/facts/:id" element={<FactDetails />} />
-                <Route path="/facts/:id/edit" element={<FactForm />} />
                 <Route path="/activity" element={<Activity />} />
-                <Route path="/drive" element={<DrivePage />} />
                 <Route path="/settings" element={<Settings />} />
+                <Route path="/profile" element={<Profile />} />
+
+                {/* Legacy redirects mapped to appropriate main sections */}
+                <Route path="/drive" element={<Navigate to="/settings" replace />} />
+                <Route path="/ai-review" element={<Navigate to="/media" replace />} />
+                <Route path="/facts" element={<Navigate to="/dashboard" replace />} />
+
+                {/* 404 Catch-All */}
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Routes>
