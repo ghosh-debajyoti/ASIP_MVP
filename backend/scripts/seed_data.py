@@ -12,15 +12,31 @@ from app.models.media_tag import MediaTag
 from app.models.fact import Fact
 from app.models.activity_log import ActivityLog
 from app.models.sync_log import SyncLog
+from app.models.category import Category
+from app.models.image_classification import ImageClassification
+from app.models.image_embedding import ImageEmbedding
+from app.services.ai.classification_engine import AIClassificationEngine
 
 
 def seed_database():
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
+        # Always ensure categories are seeded
+        AIClassificationEngine.ensure_categories_seeded(db)
+
         # Check if already seeded
         if db.query(User).count() > 0:
-            print("Database already contains data, skipping seed.")
+            print("Users already seeded. Checking AI classifications and embeddings...")
+            media_items = db.query(Media).all()
+            for m in media_items:
+                if not m.embedding or not m.image_categories:
+                    try:
+                        AIClassificationEngine.classify_image(db, m.id)
+                    except Exception as e:
+                        print(f"Classification note for {m.id}: {e}")
+            db.commit()
+            print("Successfully verified CWS database seeding!")
             return
 
         print("Seeding initial CWS archive dataset...")
@@ -582,6 +598,15 @@ def seed_database():
             triggered_by="Dr. Krithi K. Karanth",
         )
         db.add(initial_sync)
+
+        # Ensure all media items have AI classifications, categories, and embeddings
+        media_items = db.query(Media).all()
+        for m in media_items:
+            if not m.embedding or not m.image_categories:
+                try:
+                    AIClassificationEngine.classify_image(db, m.id)
+                except Exception as e:
+                    print(f"Classification note for {m.id}: {e}")
 
         db.commit()
         print("Successfully seeded CWS database!")

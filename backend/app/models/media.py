@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, BigInteger, Text, DateTime, JSON, Index, Boolean, ForeignKey
+from sqlalchemy import Column, String, BigInteger, Text, DateTime, JSON, Index, Boolean, Float, ForeignKey
 from sqlalchemy.orm import relationship
 from app.database.base import Base
 
@@ -48,9 +48,22 @@ class Media(Base):
     drive_connection_id = Column(String(64), ForeignKey("drive_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     is_shared = Column(Boolean, default=False, nullable=False, index=True)
 
+    # Cloud storage & AI classification fields
+    storage_source = Column(String(32), default="google_drive", nullable=False, index=True)  # google_drive, box
+    ai_description = Column(Text, nullable=True)
+    ai_confidence = Column(Float, nullable=True)
+    detected_objects = Column(JSON, default=list, nullable=False)
+
     tags = relationship("MediaTag", back_populates="media", cascade="all, delete-orphan", order_by="MediaTag.created_at")
     drive_connection = relationship("DriveConnection", back_populates="media_items")
     owner = relationship("User", foreign_keys=[owner_user_id])
+
+    # AI Classification and Search Relationships
+    classifications = relationship("ImageClassification", back_populates="media", cascade="all, delete-orphan", order_by="desc(ImageClassification.created_at)")
+    image_categories = relationship("ImageCategory", back_populates="media", cascade="all, delete-orphan")
+    image_tags = relationship("ImageTag", back_populates="media", cascade="all, delete-orphan", order_by="ImageTag.created_at")
+    embedding = relationship("ImageEmbedding", back_populates="media", uselist=False, cascade="all, delete-orphan")
+    favourites = relationship("Favourite", back_populates="media", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index("ix_media_search_composite", "species_common", "location", "photographer"),

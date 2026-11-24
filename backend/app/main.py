@@ -19,6 +19,8 @@ from app.api.v1.drive import router as drive_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.activity import router as activity_router
 from app.api.v1.search import router as search_router
+from app.api.v1.images import router as images_router
+from app.api.v1.categories import router as categories_router
 
 
 @asynccontextmanager
@@ -138,6 +140,8 @@ api_routers = [
     dashboard_router,
     activity_router,
     search_router,
+    images_router,
+    categories_router,
 ]
 
 for r in api_routers:

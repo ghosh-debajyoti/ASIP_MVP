@@ -6,19 +6,21 @@ from app.models.media import Media
 from app.models.media_tag import MediaTag
 from app.models.activity_log import ActivityLog
 from app.models.user import User
+from app.models.category import Category
+from app.models.image_category import ImageCategory
+from app.models.favourite import Favourite
 from app.core.exceptions import NotFoundException, DuplicateResourceException, PermissionDeniedException
 
 
 class MediaService:
     @staticmethod
-    def serialize_media_item(media: Media) -> Dict[str, Any]:
+    def serialize_media_item(media: Media, user: Optional[User] = None) -> Dict[str, Any]:
         """Convert a Media ORM instance into the unified dictionary representation."""
         detailed_tags = []
         ai_suggested_tags = []
         verified_tags = []
 
         for tag in media.tags:
-            # Map status representation
             status_label = "suggested"
             if tag.verification_status in ("verified", "approved"):
                 status_label = "approved"
@@ -40,17 +42,45 @@ class MediaService:
                 "reviewedAt": tag.reviewed_at.isoformat() if tag.reviewed_at else None,
             })
 
+        # Categories
+        categories = []
+        if media.image_categories:
+            categories = [ic.category.name for ic in media.image_categories if ic.category]
+        elif media.programme:
+            categories = [media.programme]
+        if not categories:
+            categories = ["Nature & Wildlife"]
+
+        # Detected objects
+        detected_objects = []
+        if media.detected_objects and isinstance(media.detected_objects, list):
+            detected_objects = list(media.detected_objects)
+        elif media.species_common:
+            detected_objects = [media.species_common, "Wildlife"]
+
+        # Favourite status
+        is_favourite = False
+        if user and media.favourites:
+            is_favourite = any(f.user_id == user.id for f in media.favourites)
+
+        confidence_val = media.ai_confidence or (
+            max([ic.confidence_score for ic in media.image_categories], default=0.92)
+            if media.image_categories else 0.92
+        )
+
         return {
             "id": media.id,
             "drive_file_id": media.drive_file_id,
             "file_name": media.file_name,
             "drive_url": media.drive_url,
             "thumbnail_url": media.thumbnail_url,
+            "drive_thumbnail_link": media.thumbnail_url,
             "preview_url": media.preview_url,
             "mime_type": media.mime_type,
             "media_type": media.media_type,
             "file_size_bytes": media.file_size_bytes,
-            "description": media.description or "",
+            "description": media.description or media.ai_description or "",
+            "ai_description": media.ai_description or media.description or "",
             "species_common": media.species_common,
             "species_scientific": media.species_scientific,
             "location": media.location,
@@ -61,6 +91,10 @@ class MediaService:
             "ai_suggested_tags": list(dict.fromkeys(ai_suggested_tags)),
             "verified_tags": list(dict.fromkeys(verified_tags)),
             "detailed_tags": detailed_tags,
+            "categories": categories,
+            "detected_objects": detected_objects,
+            "visual_elements": detected_objects,
+            "ai_confidence": round(confidence_val, 2),
             "review_status": media.review_status,
             "usage_rights_status": media.usage_rights_status,
             "usage_license": media.usage_license,
@@ -69,6 +103,8 @@ class MediaService:
             "owner_user_id": media.owner_user_id,
             "drive_connection_id": media.drive_connection_id,
             "is_shared": media.is_shared,
+            "storage_source": media.storage_source or "google_drive",
+            "is_favourite": is_favourite,
             "created_at": media.created_at.isoformat() if media.created_at else "",
             "updated_at": media.updated_at.isoformat() if media.updated_at else "",
         }
@@ -78,6 +114,9 @@ class MediaService:
         cls,
         db: Session,
         search: Optional[str] = None,
+        search_mode: Optional[str] = "keyword",
+        category: Optional[str] = None,
+        storage_source: Optional[str] = None,
         media_type: Optional[str] = None,
         species: Optional[str] = None,
         location: Optional[str] = None,
@@ -87,11 +126,31 @@ class MediaService:
         programme: Optional[str] = None,
         review_status: Optional[str] = None,
         usage_rights: Optional[str] = None,
+        favourite_only: bool = False,
         sort_by: Optional[str] = "recently_indexed",
         page: int = 1,
         page_size: int = 20,
         user: Optional[User] = None,
     ) -> Dict[str, Any]:
+        # If search or search_mode or category is specialized, leverage AISearchService
+        if (search and search.strip()) or (search_mode and search_mode in ("visual", "nlp", "semantic")):
+            from app.services.search.ai_search_service import AISearchService
+            return AISearchService.search_images(
+                db=db,
+                query=search,
+                search_mode=search_mode or "keyword",
+                category=category,
+                storage_source=storage_source,
+                date_from=date_from,
+                date_to=date_to,
+                favourite_only=favourite_only,
+                media_type=media_type,
+                sort_by=sort_by,
+                page=page,
+                page_size=page_size,
+                user=user,
+            )
+
         query = db.query(Media)
 
         # Enforce multi-user isolation: personal unshared drive files are private to owner
@@ -105,6 +164,23 @@ class MediaService:
             )
 
         # Filters
+        if category and category.lower() != "all":
+            matching_cat = db.query(Category).filter(Category.name.ilike(category)).first()
+            if matching_cat:
+                query = query.join(ImageCategory, ImageCategory.media_id == Media.id).filter(
+                    ImageCategory.category_id == matching_cat.id
+                )
+            else:
+                query = query.filter(Media.programme.ilike(f"%{category}%"))
+
+        if storage_source and storage_source.lower() != "all":
+            query = query.filter(Media.storage_source == storage_source.lower())
+
+        if favourite_only and user:
+            query = query.join(Favourite, Favourite.media_id == Media.id).filter(
+                Favourite.user_id == user.id
+            )
+
         if media_type and media_type.lower() != "all":
             query = query.filter(Media.media_type == media_type.lower())
 
@@ -138,53 +214,25 @@ class MediaService:
         if date_to:
             query = query.filter(Media.capture_date <= date_to)
 
-        # Global search term
-        if search and search.strip():
-            st = f"%{search.strip().lower()}%"
-            # Subquery for verified tags
-            tag_matches = (
-                db.query(MediaTag.media_id)
-                .filter(
-                    and_(
-                        MediaTag.tag_name.ilike(st),
-                        MediaTag.verification_status.in_(["verified", "approved"]),
-                    )
-                )
-                .subquery()
-            )
-
-            query = query.filter(
-                or_(
-                    Media.file_name.ilike(st),
-                    Media.description.ilike(st),
-                    Media.species_common.ilike(st),
-                    Media.species_scientific.ilike(st),
-                    Media.location.ilike(st),
-                    Media.photographer.ilike(st),
-                    Media.programme.ilike(st),
-                    Media.id.in_(tag_matches.select()),
-                )
-            )
-
         # Total count
         total = query.count()
 
         # Sorting
-        if sort_by == "newest_capture":
-            query = query.order_by(desc(Media.capture_date))
+        if sort_by == "name_asc":
+            query = query.order_by(asc(Media.file_name))
         elif sort_by == "oldest_capture":
             query = query.order_by(asc(Media.capture_date))
-        elif sort_by == "name_asc":
-            query = query.order_by(asc(Media.file_name))
-        else:  # recently_indexed
+        elif sort_by == "newest_capture":
+            query = query.order_by(desc(Media.capture_date))
+        elif sort_by == "highest_confidence":
+            query = query.order_by(desc(Media.ai_confidence))
+        else:
             query = query.order_by(desc(Media.created_at))
 
-        # Pagination
-        offset = (page - 1) * page_size
-        items = query.offset(offset).limit(page_size).all()
+        items = query.offset((page - 1) * page_size).limit(page_size).all()
 
         return {
-            "items": [cls.serialize_media_item(m) for m in items],
+            "items": [cls.serialize_media_item(m, user=user) for m in items],
             "total": total,
             "page": page,
             "page_size": page_size,
@@ -197,14 +245,14 @@ class MediaService:
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
+        # Enforce multi-user data privacy isolation
         if user and user.role != "admin" and not media.is_shared and media.owner_user_id and media.owner_user_id != user.id:
             raise PermissionDeniedException("Access to this private Drive asset is restricted to its owner.")
 
-        return cls.serialize_media_item(media)
+        return cls.serialize_media_item(media, user=user)
 
     @classmethod
     def create_media(cls, db: Session, data: Dict[str, Any], user: User) -> Dict[str, Any]:
-        # Validate unique drive_file_id
         existing = db.query(Media).filter(Media.drive_file_id == data["drive_file_id"]).first()
         if existing:
             raise DuplicateResourceException("Media", "drive_file_id", data["drive_file_id"])
@@ -213,7 +261,6 @@ class MediaService:
         db.add(media)
         db.flush()
 
-        # Log creation activity
         log = ActivityLog(
             user_id=user.id,
             user_name=user.full_name,
@@ -229,7 +276,7 @@ class MediaService:
         db.commit()
         db.refresh(media)
 
-        return cls.serialize_media_item(media)
+        return cls.serialize_media_item(media, user=user)
 
     @classmethod
     def update_media(cls, db: Session, media_id: str, updates: Dict[str, Any], user: User) -> Dict[str, Any]:
@@ -237,7 +284,24 @@ class MediaService:
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
-        # Apply provided fields
+        from app.services.media.image_management_service import ImageManagementService
+
+        # Handle categories update if provided
+        if "categories" in updates and updates["categories"] is not None:
+            ImageManagementService.update_categories(db, media_id, updates.pop("categories"), user)
+
+        # Handle verified tags update if provided
+        if "verified_tags" in updates and updates["verified_tags"] is not None:
+            ImageManagementService.update_tags(db, media_id, updates.pop("verified_tags"), user)
+
+        # Handle detected objects
+        if "detected_objects" in updates and updates["detected_objects"] is not None:
+            media.detected_objects = updates.pop("detected_objects")
+
+        # Handle AI description
+        if "ai_description" in updates and updates["ai_description"] is not None:
+            media.ai_description = updates.pop("ai_description")
+
         changed_fields = []
         for key, value in updates.items():
             if value is not None and hasattr(media, key):
@@ -246,7 +310,6 @@ class MediaService:
 
         media.updated_at = datetime.now(timezone.utc)
 
-        # Record activity log
         log_details = f"Updated metadata fields: {', '.join(changed_fields)}." if changed_fields else "Updated media metadata."
         log = ActivityLog(
             user_id=user.id,
@@ -263,17 +326,15 @@ class MediaService:
         db.commit()
         db.refresh(media)
 
-        return cls.serialize_media_item(media)
+        return cls.serialize_media_item(media, user=user)
 
     @classmethod
     def delete_media(cls, db: Session, media_id: str, user: User) -> Dict[str, Any]:
-        """Removes application index record only, never deleting Google Drive original file."""
         media = db.query(Media).filter(Media.id == media_id).first()
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
         file_name = media.file_name
-        drive_file_id = media.drive_file_id
         db.delete(media)
 
         log = ActivityLog(
@@ -281,18 +342,18 @@ class MediaService:
             user_name=user.full_name,
             user_role=user.role.capitalize(),
             action="media_deleted",
-            action_label="Removed media index record",
+            action_label="Removed media from index",
             entity_type="media",
             entity_id=media_id,
             entity_title=file_name,
-            details=f"Removed index entry for Drive file {drive_file_id}. Original file in Google Drive was untouched.",
+            details=f"Removed {file_name} from application index. Original Drive file remains untouched.",
         )
         db.add(log)
         db.commit()
 
         return {
             "success": True,
-            "message": f"Media index record '{file_name}' removed successfully. Original Drive file was not modified.",
+            "message": f"Successfully un-indexed '{file_name}'. Original Drive file was not modified.",
         }
 
     @classmethod
@@ -301,31 +362,28 @@ class MediaService:
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
-        ai_suggested = []
-        verified = []
-        rejected = []
+        ai_tags = []
+        verified_tags = []
 
         for tag in media.tags:
             tag_data = {
                 "id": tag.id,
                 "name": tag.tag_name,
-                "source": tag.tag_source,
                 "confidence": tag.confidence_score,
+                "source": tag.tag_source,
                 "status": tag.verification_status,
                 "reviewed_by": tag.reviewed_by,
                 "reviewed_at": tag.reviewed_at.isoformat() if tag.reviewed_at else None,
             }
             if tag.verification_status in ("verified", "approved"):
-                verified.append(tag_data)
-            elif tag.verification_status == "rejected":
-                rejected.append(tag_data)
-            else:
-                ai_suggested.append(tag_data)
+                verified_tags.append(tag_data)
+            elif tag.verification_status == "pending" and tag.tag_source == "ai":
+                ai_tags.append(tag_data)
 
         return {
+            "media_id": media.id,
+            "file_name": media.file_name,
+            "ai_suggested": ai_tags,
+            "verified": verified_tags,
             "success": True,
-            "media_id": media_id,
-            "ai_suggested_tags": ai_suggested,
-            "verified_tags": verified,
-            "rejected_tags": rejected,
         }

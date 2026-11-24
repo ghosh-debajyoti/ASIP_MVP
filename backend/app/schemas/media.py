@@ -1,9 +1,11 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class TagSuggestion(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     name: str
     source: str = "ai"  # ai, manual, exif, imported
@@ -12,11 +14,10 @@ class TagSuggestion(BaseModel):
     reviewedBy: Optional[str] = None
     reviewedAt: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-
 
 class MediaItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     drive_file_id: str
     file_name: str
@@ -48,8 +49,16 @@ class MediaItemResponse(BaseModel):
     created_at: str
     updated_at: str
 
-    class Config:
-        from_attributes = True
+    # AI Classification, Cloud Storage, and Search Extensions
+    categories: List[str] = Field(default_factory=list)
+    drive_thumbnail_link: Optional[str] = None
+    ai_confidence: Optional[float] = None
+    detected_objects: List[str] = Field(default_factory=list)
+    visual_elements: List[str] = Field(default_factory=list)
+    ai_description: Optional[str] = None
+    storage_source: Optional[str] = "google_drive"
+    is_favourite: Optional[bool] = False
+    relevance_score: Optional[float] = None
 
 
 class MediaCreate(BaseModel):
@@ -90,6 +99,11 @@ class MediaUpdate(BaseModel):
     usage_license: Optional[str] = None
     credit_requirements: Optional[str] = None
     consent_status: Optional[str] = None
+    # AI Classification Updates from Modal
+    categories: Optional[List[str]] = None
+    ai_description: Optional[str] = None
+    detected_objects: Optional[List[str]] = None
+    verified_tags: Optional[List[str]] = None
 
 
 class MediaListResponse(BaseModel):

@@ -13,18 +13,27 @@ router = APIRouter(prefix="/search", tags=["Global Search"])
 def unified_search(
     q: Optional[str] = Query("", alias="q"),
     search: Optional[str] = Query(None),
-    limit: int = Query(5, ge=1, le=20),
+    search_mode: Optional[str] = Query("keyword"),
+    mode: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    storage_source: Optional[str] = Query(None),
+    limit: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
     Global cross-module search endpoint returning grouped results across
-    wildlife media records and institutional facts.
+    AI-classified media records and institutional facts.
+    Supports search_mode: 'keyword', 'visual', or 'nlp' (semantic vector search).
     """
     search_term = search or q or ""
+    effective_mode = mode or search_mode or "keyword"
     return UnifiedSearchService.global_search(
         db=db,
         query=search_term,
+        search_mode=effective_mode,
+        category=category,
+        storage_source=storage_source,
         limit_per_module=limit,
         user=current_user,
     )
