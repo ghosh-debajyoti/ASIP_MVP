@@ -148,7 +148,7 @@ class MediaService:
                     Media.location.ilike(st),
                     Media.photographer.ilike(st),
                     Media.programme.ilike(st),
-                    Media.id.in_(tag_matches),
+                    Media.id.in_(tag_matches.select()),
                 )
             )
 

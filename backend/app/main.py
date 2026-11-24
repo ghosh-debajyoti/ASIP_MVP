@@ -22,6 +22,20 @@ from app.api.v1.search import router as search_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+    if settings.SEED_INITIAL_DATA:
+        try:
+            try:
+                from scripts.seed_data import seed_database
+            except ImportError:
+                import sys, os
+                base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+                if base_dir not in sys.path:
+                    sys.path.insert(0, base_dir)
+                from scripts.seed_data import seed_database
+            seed_database()
+        except Exception as e:
+            print(f"Startup seed notice: {e}")
     yield
 
 

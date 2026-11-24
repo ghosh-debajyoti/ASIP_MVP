@@ -1,10 +1,8 @@
 import { mockStore } from '../mocks/mockStore'
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
 export const isMockMode = (): boolean => {
-  // If API_BASE_URL is not provided, mock mode is active
-  if (!API_BASE_URL) return true
   return mockStore.getMockMode()
 }
 
@@ -16,12 +14,23 @@ export async function apiClient<T>(
     throw new Error(`In mock mode: delegate endpoint ${endpoint} directly to mockStore service`)
   }
 
+  const currentRole = localStorage.getItem('cws_current_role') || 'admin'
+  const token = localStorage.getItem('cws_access_token')
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'X-User-Role': currentRole,
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+
   const url = `${API_BASE_URL.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`
   const response = await fetch(url, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
+      ...headers,
       ...options.headers,
     },
   })

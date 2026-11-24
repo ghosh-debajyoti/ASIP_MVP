@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.database.session import SessionLocal
+from app.database.base import Base
+from app.database.session import SessionLocal, engine
 from app.models.user import User
 from app.models.media import Media
 from app.models.media_tag import MediaTag
@@ -14,6 +15,7 @@ from app.models.sync_log import SyncLog
 
 
 def seed_database():
+    Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         # Check if already seeded

@@ -6,6 +6,7 @@ from app.models.media import Media
 from app.models.sync_log import SyncLog
 from app.models.activity_log import ActivityLog
 from app.models.user import User
+from app.core.config import settings
 from app.services.drive.real_drive_adapter import RealGoogleDriveAdapter
 from app.services.drive.mock_drive_adapter import MockDriveAdapter
 

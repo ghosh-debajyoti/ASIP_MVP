@@ -25,7 +25,7 @@ class DashboardService:
         )
         pending_reviews = (
             db.query(Media)
-            .filter((Media.id.in_(media_with_pending_tags)) | (Media.review_status == "pending"))
+            .filter((Media.id.in_(media_with_pending_tags.select())) | (Media.review_status == "pending"))
             .count()
         )
 

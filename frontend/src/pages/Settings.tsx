@@ -20,12 +20,55 @@ import {
   Info,
   Layers,
   Key,
+  Server,
 } from 'lucide-react'
 
 export const Settings: React.FC = () => {
   const { user, setRole } = useAuth()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
+  const [mockMode, setMockModeState] = useState<boolean>(() => mockStore.getMockMode())
+  const [backendHealth, setBackendHealth] = useState<{ status: string; app: string } | null>(null)
+  const [testingHealth, setTestingHealth] = useState(false)
+
+  const handleToggleMockMode = (enabled: boolean) => {
+    mockStore.setMockMode(enabled)
+    setMockModeState(enabled)
+    queryClient.invalidateQueries()
+    showToast({
+      type: 'info',
+      title: enabled ? 'Demo Mock Store Activated' : 'Live FastAPI Backend Activated',
+      message: enabled
+        ? 'Now using local in-browser demonstration mock dataset.'
+        : 'Now routing all requests to FastAPI backend at /api.',
+    })
+  }
+
+  const checkBackendHealth = async () => {
+    setTestingHealth(true)
+    try {
+      const res = await fetch('/api/health')
+      if (res.ok) {
+        const json = await res.json()
+        setBackendHealth(json)
+        showToast({
+          type: 'success',
+          title: 'FastAPI Backend Connected',
+          message: `${json.app} (${json.environment}) responded successfully.`,
+        })
+      } else {
+        throw new Error(`HTTP ${res.status}`)
+      }
+    } catch {
+      showToast({
+        type: 'error',
+        title: 'Backend Unreachable',
+        message: 'Could not connect to FastAPI server on /api/health. Start backend with uvicorn.',
+      })
+    } finally {
+      setTestingHealth(false)
+    }
+  }
 
   const { data: syncStatus, isLoading: syncLoading } = useQuery({
     queryKey: ['driveSyncStatus'],
@@ -225,17 +268,50 @@ export const Settings: React.FC = () => {
             </Button>
           </div>
 
-          <div className="p-4 bg-slate-50 rounded-xl border border-cws-border space-y-2">
-            <h4 className="font-bold text-cws-navy flex items-center gap-1.5">
-              <Key className="w-4 h-4 text-slate-500" />
-              <span>Backend API Connection</span>
-            </h4>
+          <div className="p-4 bg-slate-50 rounded-xl border border-cws-border space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h4 className="font-bold text-cws-navy flex items-center gap-1.5">
+                <Server className="w-4 h-4 text-slate-500" />
+                <span>Backend Connection & Data Source</span>
+              </h4>
+              <Badge variant={mockMode ? 'warning' : 'success'} size="sm">
+                {mockMode ? 'Demo Mock Store Active' : 'Live FastAPI Backend Active'}
+              </Badge>
+            </div>
             <p className="text-cws-text-secondary leading-relaxed">
-              Currently operating in <strong>Demonstration Mock Mode</strong> (active in absence of
-              live FastAPI / PostgreSQL backend). To connect to a live backend, specify{' '}
-              <code className="bg-slate-200 px-1 py-0.5 rounded font-mono">VITE_API_BASE_URL</code>{' '}
-              in your environment.
+              Toggle between the built-in demonstration mock store and the live Python FastAPI metadata archive server running on <code className="bg-slate-200 px-1 py-0.5 rounded font-mono">http://localhost:8000</code>.
             </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button
+                variant={mockMode ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => handleToggleMockMode(true)}
+              >
+                Use Demo Mock Store
+              </Button>
+              <Button
+                variant={!mockMode ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => handleToggleMockMode(false)}
+              >
+                Use Live FastAPI Backend
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={checkBackendHealth}
+                isLoading={testingHealth}
+                leftIcon={<RefreshCw className="w-3.5 h-3.5 text-cws-green" />}
+              >
+                Test /api/health
+              </Button>
+            </div>
+            {backendHealth && (
+              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 text-[11px] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                <span>Backend OK: <strong>{backendHealth.app}</strong> (Status: {backendHealth.status})</span>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

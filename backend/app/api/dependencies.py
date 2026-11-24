@@ -23,15 +23,23 @@ def get_current_user(
     user: Optional[User] = None
 
     # 1. Bearer Token
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ")[1].strip()
+    if authorization:
+        if not authorization.startswith("Bearer "):
+            raise UnauthorizedException("Invalid authorization header format. Expected 'Bearer <token>'.")
+        token = authorization.split(" ", 1)[1].strip()
         try:
             payload = decode_access_token(token)
             user_id = payload.get("sub")
-            if user_id:
-                user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+            if not user_id:
+                raise UnauthorizedException("Token missing subject identifier.")
+            user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+            if not user:
+                raise UnauthorizedException("User account not found or deactivated.")
+            return user
+        except UnauthorizedException:
+            raise
         except Exception:
-            pass
+            raise UnauthorizedException("Invalid or expired session token.")
 
     # 2. X-User-Id or X-User-Email
     if not user and x_user_id:

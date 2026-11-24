@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.database.base import Base
 from app.database.session import get_db
@@ -15,12 +16,10 @@ from app.main import app
 from app.models.user import User
 from app.core.security import create_access_token
 
-TEST_DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "test_archive.db"))
-SQLALCHEMY_DATABASE_URL = f"sqlite:///{TEST_DB_PATH}"
-
 engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
+    "sqlite:///:memory:",
     connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -78,11 +77,6 @@ def reset_database():
     yield
 
     Base.metadata.drop_all(bind=engine)
-    if os.path.exists(TEST_DB_PATH):
-        try:
-            os.remove(TEST_DB_PATH)
-        except Exception:
-            pass
 
 
 @pytest.fixture
