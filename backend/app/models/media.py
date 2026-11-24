@@ -1,0 +1,51 @@
+import uuid
+from datetime import datetime, timezone
+from sqlalchemy import Column, String, BigInteger, Text, DateTime, JSON, Index
+from sqlalchemy.orm import relationship
+from app.database.base import Base
+
+
+def generate_uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Media(Base):
+    __tablename__ = "media"
+
+    id = Column(String(64), primary_key=True, default=generate_uuid)
+    drive_file_id = Column(String(255), unique=True, index=True, nullable=False)
+    file_name = Column(String(255), index=True, nullable=False)
+    mime_type = Column(String(128), nullable=False)
+    media_type = Column(String(32), index=True, nullable=False)  # image, video
+    drive_url = Column(String(1024), nullable=False)
+    thumbnail_url = Column(String(1024), nullable=False)
+    preview_url = Column(String(1024), nullable=True)
+    file_size_bytes = Column(BigInteger, nullable=True)
+    description = Column(Text, nullable=True)
+    species_common = Column(String(255), index=True, nullable=True)
+    species_scientific = Column(String(255), index=True, nullable=True)
+    location = Column(String(255), index=True, nullable=True)
+    capture_date = Column(String(32), nullable=True)
+    photographer = Column(String(255), index=True, nullable=True)
+    programme = Column(String(255), index=True, nullable=True)
+    keywords = Column(JSON, default=list, nullable=False)
+    usage_rights_status = Column(String(32), index=True, nullable=False, default="unknown")  # known, unknown, restricted
+    usage_license = Column(String(255), nullable=True)
+    credit_requirements = Column(Text, nullable=True)
+    consent_status = Column(Text, nullable=True)
+    review_status = Column(String(32), index=True, nullable=False, default="pending")  # pending, verified
+    source_created_at = Column(DateTime(timezone=True), nullable=True)
+    source_modified_at = Column(DateTime(timezone=True), nullable=True)
+    last_synced_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    tags = relationship("MediaTag", back_populates="media", cascade="all, delete-orphan", order_by="MediaTag.created_at")
+
+    __table_args__ = (
+        Index("ix_media_search_composite", "species_common", "location", "photographer"),
+    )

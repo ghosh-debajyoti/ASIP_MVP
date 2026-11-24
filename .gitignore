@@ -23,3 +23,22 @@ dist-ssr
 *.sln
 *.sw?
 .vite
+
+# Python & Backend
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+*.db
+*.sqlite
+*.sqlite3
+.pytest_cache/
+.coverage
+htmlcov/
+backend/.env
+!backend/.env.example
+backend/tests/test_archive.db

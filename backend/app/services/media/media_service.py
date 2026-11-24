@@ -1,0 +1,313 @@
+from typing import Optional, List, Dict, Any
+from datetime import datetime, timezone
+from sqlalchemy import or_, and_, desc, asc
+from sqlalchemy.orm import Session
+from app.models.media import Media
+from app.models.media_tag import MediaTag
+from app.models.activity_log import ActivityLog
+from app.models.user import User
+from app.core.exceptions import NotFoundException, DuplicateResourceException
+
+
+class MediaService:
+    @staticmethod
+    def serialize_media_item(media: Media) -> Dict[str, Any]:
+        """Convert a Media ORM instance into the unified dictionary representation."""
+        detailed_tags = []
+        ai_suggested_tags = []
+        verified_tags = []
+
+        for tag in media.tags:
+            # Map status representation
+            status_label = "suggested"
+            if tag.verification_status in ("verified", "approved"):
+                status_label = "approved"
+                verified_tags.append(tag.tag_name)
+            elif tag.verification_status == "rejected":
+                status_label = "rejected"
+            else:
+                status_label = "suggested"
+                if tag.tag_source == "ai":
+                    ai_suggested_tags.append(tag.tag_name)
+
+            detailed_tags.append({
+                "id": tag.id,
+                "name": tag.tag_name,
+                "source": tag.tag_source,
+                "confidence": tag.confidence_score,
+                "status": status_label,
+                "reviewedBy": tag.reviewed_by,
+                "reviewedAt": tag.reviewed_at.isoformat() if tag.reviewed_at else None,
+            })
+
+        return {
+            "id": media.id,
+            "drive_file_id": media.drive_file_id,
+            "file_name": media.file_name,
+            "drive_url": media.drive_url,
+            "thumbnail_url": media.thumbnail_url,
+            "preview_url": media.preview_url,
+            "mime_type": media.mime_type,
+            "media_type": media.media_type,
+            "file_size_bytes": media.file_size_bytes,
+            "description": media.description or "",
+            "species_common": media.species_common,
+            "species_scientific": media.species_scientific,
+            "location": media.location,
+            "capture_date": media.capture_date,
+            "photographer": media.photographer,
+            "programme": media.programme,
+            "keywords": media.keywords if isinstance(media.keywords, list) else [],
+            "ai_suggested_tags": list(dict.fromkeys(ai_suggested_tags)),
+            "verified_tags": list(dict.fromkeys(verified_tags)),
+            "detailed_tags": detailed_tags,
+            "review_status": media.review_status,
+            "usage_rights_status": media.usage_rights_status,
+            "usage_license": media.usage_license,
+            "credit_requirements": media.credit_requirements,
+            "consent_status": media.consent_status,
+            "created_at": media.created_at.isoformat() if media.created_at else "",
+            "updated_at": media.updated_at.isoformat() if media.updated_at else "",
+        }
+
+    @classmethod
+    def get_media_list(
+        cls,
+        db: Session,
+        search: Optional[str] = None,
+        media_type: Optional[str] = None,
+        species: Optional[str] = None,
+        location: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        photographer: Optional[str] = None,
+        programme: Optional[str] = None,
+        review_status: Optional[str] = None,
+        usage_rights: Optional[str] = None,
+        sort_by: Optional[str] = "recently_indexed",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> Dict[str, Any]:
+        query = db.query(Media)
+
+        # Filters
+        if media_type and media_type.lower() != "all":
+            query = query.filter(Media.media_type == media_type.lower())
+
+        if review_status and review_status.lower() != "all":
+            query = query.filter(Media.review_status == review_status.lower())
+
+        if usage_rights and usage_rights.lower() != "all":
+            query = query.filter(Media.usage_rights_status == usage_rights.lower())
+
+        if species:
+            s_term = f"%{species.lower()}%"
+            query = query.filter(
+                or_(
+                    Media.species_common.ilike(s_term),
+                    Media.species_scientific.ilike(s_term),
+                )
+            )
+
+        if location:
+            query = query.filter(Media.location.ilike(f"%{location.lower()}%"))
+
+        if photographer:
+            query = query.filter(Media.photographer.ilike(f"%{photographer.lower()}%"))
+
+        if programme:
+            query = query.filter(Media.programme.ilike(f"%{programme.lower()}%"))
+
+        if date_from:
+            query = query.filter(Media.capture_date >= date_from)
+
+        if date_to:
+            query = query.filter(Media.capture_date <= date_to)
+
+        # Global search term
+        if search and search.strip():
+            st = f"%{search.strip().lower()}%"
+            # Subquery for verified tags
+            tag_matches = (
+                db.query(MediaTag.media_id)
+                .filter(
+                    and_(
+                        MediaTag.tag_name.ilike(st),
+                        MediaTag.verification_status.in_(["verified", "approved"]),
+                    )
+                )
+                .subquery()
+            )
+
+            query = query.filter(
+                or_(
+                    Media.file_name.ilike(st),
+                    Media.description.ilike(st),
+                    Media.species_common.ilike(st),
+                    Media.species_scientific.ilike(st),
+                    Media.location.ilike(st),
+                    Media.photographer.ilike(st),
+                    Media.programme.ilike(st),
+                    Media.id.in_(tag_matches),
+                )
+            )
+
+        # Total count
+        total = query.count()
+
+        # Sorting
+        if sort_by == "newest_capture":
+            query = query.order_by(desc(Media.capture_date))
+        elif sort_by == "oldest_capture":
+            query = query.order_by(asc(Media.capture_date))
+        elif sort_by == "name_asc":
+            query = query.order_by(asc(Media.file_name))
+        else:  # recently_indexed
+            query = query.order_by(desc(Media.created_at))
+
+        # Pagination
+        offset = (page - 1) * page_size
+        items = query.offset(offset).limit(page_size).all()
+
+        return {
+            "items": [cls.serialize_media_item(m) for m in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "success": True,
+        }
+
+    @classmethod
+    def get_media_by_id(cls, db: Session, media_id: str) -> Dict[str, Any]:
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+        return cls.serialize_media_item(media)
+
+    @classmethod
+    def create_media(cls, db: Session, data: Dict[str, Any], user: User) -> Dict[str, Any]:
+        # Validate unique drive_file_id
+        existing = db.query(Media).filter(Media.drive_file_id == data["drive_file_id"]).first()
+        if existing:
+            raise DuplicateResourceException("Media", "drive_file_id", data["drive_file_id"])
+
+        media = Media(**data)
+        db.add(media)
+        db.flush()
+
+        # Log creation activity
+        log = ActivityLog(
+            user_id=user.id,
+            user_name=user.full_name,
+            user_role=user.role.capitalize(),
+            action="media_created",
+            action_label="Indexed new media record",
+            entity_type="media",
+            entity_id=media.id,
+            entity_title=media.file_name,
+            details=f"Added media item {media.file_name} from Drive reference.",
+        )
+        db.add(log)
+        db.commit()
+        db.refresh(media)
+
+        return cls.serialize_media_item(media)
+
+    @classmethod
+    def update_media(cls, db: Session, media_id: str, updates: Dict[str, Any], user: User) -> Dict[str, Any]:
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        # Apply provided fields
+        changed_fields = []
+        for key, value in updates.items():
+            if value is not None and hasattr(media, key):
+                setattr(media, key, value)
+                changed_fields.append(key)
+
+        media.updated_at = datetime.now(timezone.utc)
+
+        # Record activity log
+        log_details = f"Updated metadata fields: {', '.join(changed_fields)}." if changed_fields else "Updated media metadata."
+        log = ActivityLog(
+            user_id=user.id,
+            user_name=user.full_name,
+            user_role=user.role.capitalize(),
+            action="media_updated",
+            action_label="Updated media metadata",
+            entity_type="media",
+            entity_id=media.id,
+            entity_title=media.file_name,
+            details=log_details,
+        )
+        db.add(log)
+        db.commit()
+        db.refresh(media)
+
+        return cls.serialize_media_item(media)
+
+    @classmethod
+    def delete_media(cls, db: Session, media_id: str, user: User) -> Dict[str, Any]:
+        """Removes application index record only, never deleting Google Drive original file."""
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        file_name = media.file_name
+        drive_file_id = media.drive_file_id
+        db.delete(media)
+
+        log = ActivityLog(
+            user_id=user.id,
+            user_name=user.full_name,
+            user_role=user.role.capitalize(),
+            action="media_deleted",
+            action_label="Removed media index record",
+            entity_type="media",
+            entity_id=media_id,
+            entity_title=file_name,
+            details=f"Removed index entry for Drive file {drive_file_id}. Original file in Google Drive was untouched.",
+        )
+        db.add(log)
+        db.commit()
+
+        return {
+            "success": True,
+            "message": f"Media index record '{file_name}' removed successfully. Original Drive file was not modified.",
+        }
+
+    @classmethod
+    def get_media_tags_breakdown(cls, db: Session, media_id: str) -> Dict[str, Any]:
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        ai_suggested = []
+        verified = []
+        rejected = []
+
+        for tag in media.tags:
+            tag_data = {
+                "id": tag.id,
+                "name": tag.tag_name,
+                "source": tag.tag_source,
+                "confidence": tag.confidence_score,
+                "status": tag.verification_status,
+                "reviewed_by": tag.reviewed_by,
+                "reviewed_at": tag.reviewed_at.isoformat() if tag.reviewed_at else None,
+            }
+            if tag.verification_status in ("verified", "approved"):
+                verified.append(tag_data)
+            elif tag.verification_status == "rejected":
+                rejected.append(tag_data)
+            else:
+                ai_suggested.append(tag_data)
+
+        return {
+            "success": True,
+            "media_id": media_id,
+            "ai_suggested_tags": ai_suggested,
+            "verified_tags": verified,
+            "rejected_tags": rejected,
+        }
