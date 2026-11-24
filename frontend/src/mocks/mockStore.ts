@@ -668,19 +668,23 @@ class MockStore {
 
     // Default connected for admin for out-of-the-box evaluation, disconnected for others until they click connect
     if (role === 'admin') {
+      const savedUserEmail = localStorage.getItem('cws_current_user_email') || 'debajyoti0607@gmail.com'
+      const isDebajyoti = savedUserEmail === 'debajyoti0607@gmail.com'
       return {
         connected: true,
-        connection_id: 'conn-adm-001',
-        google_user_id: 'g-usr-admin',
-        google_email: 'krithi.karanth@cwsindia.org',
-        profile_picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+        connection_id: isDebajyoti ? 'conn-deb-001' : 'conn-adm-001',
+        google_user_id: isDebajyoti ? 'g-usr-debajyoti' : 'g-usr-admin',
+        google_email: isDebajyoti ? 'debajyoti0607@gmail.com' : 'krithi.karanth@cwsindia.org',
+        profile_picture: isDebajyoti
+          ? 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80'
+          : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
         connection_status: 'active',
         connected_at: '2024-03-01T10:00:00Z',
         last_synced_at: '2024-04-12T18:00:00Z',
         is_cws_shared: true,
         configured: true,
-        app_user_id: 'usr-admin',
-        user_name: 'Dr. Krithi K. Karanth',
+        app_user_id: isDebajyoti ? 'usr-debajyoti' : 'usr-admin',
+        user_name: isDebajyoti ? 'Debajyoti Ghosh' : 'Dr. Krithi K. Karanth',
       }
     }
 

@@ -30,6 +30,16 @@ def reset_database():
     Base.metadata.create_all(bind=engine)
     session = TestingSessionLocal()
 
+    debajyoti = User(
+        id="test-usr-debajyoti",
+        full_name="Debajyoti Ghosh",
+        email="debajyoti0607@gmail.com",
+        role="admin",
+        title="Administrator & Systems Lead",
+        organisation="Centre for Wildlife Studies (CWS)",
+        is_active=True,
+        is_activated=True,
+    )
     admin = User(
         id="test-usr-admin",
         full_name="Dr. Krithi K. Karanth",
@@ -70,7 +80,7 @@ def reset_database():
         title="Former Staff",
         is_active=False,
     )
-    session.add_all([admin, reviewer, editor, viewer, inactive_user])
+    session.add_all([debajyoti, admin, reviewer, editor, viewer, inactive_user])
     session.commit()
     session.close()
 

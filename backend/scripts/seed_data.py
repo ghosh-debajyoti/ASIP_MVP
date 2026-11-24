@@ -28,12 +28,24 @@ def seed_database():
         # 1. Users
         users = [
             User(
+                id="usr-debajyoti",
+                full_name="Debajyoti Ghosh",
+                email="debajyoti0607@gmail.com",
+                role="admin",
+                title="Administrator & Systems Lead",
+                organisation="Centre for Wildlife Studies (CWS)",
+                is_active=True,
+                is_activated=True,
+            ),
+            User(
                 id="usr-admin",
                 full_name="Dr. Krithi K. Karanth",
                 email="krithi.karanth@cwsindia.org",
                 role="admin",
                 title="Chief Conservation Scientist & Admin",
+                organisation="Centre for Wildlife Studies (CWS)",
                 is_active=True,
+                is_activated=True,
             ),
             User(
                 id="usr-reviewer",

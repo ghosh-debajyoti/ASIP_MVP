@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.exceptions import CWSException
 from app.database.session import engine, SessionLocal
 from app.database.base import Base
+from app.database.migrations import run_schema_migrations
 import app.models  # ensure models are loaded
 
 # Routers
@@ -23,6 +24,7 @@ from app.api.v1.search import router as search_router
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    run_schema_migrations(engine)
     if settings.SEED_INITIAL_DATA:
         try:
             try:

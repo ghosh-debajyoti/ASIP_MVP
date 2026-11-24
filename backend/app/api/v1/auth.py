@@ -3,11 +3,22 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.user import User
-from app.schemas.user import UserResponse, CurrentUserResponse, RoleSwitchRequest
+from app.schemas.user import (
+    UserResponse,
+    CurrentUserResponse,
+    RoleSwitchRequest,
+    UserCreate,
+    UserCreateResponse,
+    AccountActivateRequest,
+    UserLoginRequest,
+    PasswordChangeRequest,
+    UserProfileUpdateRequest,
+    RoleUpdateRequest,
+)
 from app.services.auth.auth_service import AuthService
 from app.api.dependencies import get_current_user, require_roles
 from app.core.permissions import get_permissions_for_role
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import NotFoundException, PermissionDeniedException, ValidationErrorException
 
 router = APIRouter(prefix="/auth", tags=["Authentication & Users"])
 
@@ -32,7 +43,6 @@ def google_callback(
     Handles Google OAuth redirect callback.
     Validates identity and issues user session token.
     """
-    # For MVP demonstration or when code is passed:
     default_admin = db.query(User).filter(User.role == "admin").first()
     if not default_admin:
         default_admin = AuthService.authenticate_or_create_google_user(
@@ -55,27 +65,132 @@ def google_callback(
 def get_current_user_profile(user: User = Depends(get_current_user)):
     """Retrieves current user identity, assigned role, and resolved permissions."""
     perms = get_permissions_for_role(user.role)
-    name_parts = user.full_name.split()
-    initials = "".join([p[0] for p in name_parts if p][:2]).upper() or "CW"
+    user_dict = AuthService.serialize_user(user)
 
-    user_resp = UserResponse(
-        id=user.id,
-        name=user.full_name,
-        full_name=user.full_name,
-        email=user.email,
-        role=user.role,
-        title=user.title or "",
-        profile_image=user.profile_image,
-        avatarInitials=initials,
-        is_active=user.is_active,
-        created_at=user.created_at,
-        updated_at=user.updated_at,
-    )
     return CurrentUserResponse(
-        user=user_resp,
+        user=UserResponse(**user_dict),
         permissions=perms,
         success=True,
     )
+
+
+@router.post("/register", response_model=UserCreateResponse, status_code=status.HTTP_201_CREATED)
+def register_user(
+    payload: UserCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Creates a new user account with assigned role in CWS SMART ARCHIVE.
+    Enforces that only Admins can create accounts or assign Admin permissions.
+    """
+    if current_user.role != "admin":
+        raise PermissionDeniedException("create accounts or assign roles (Admin required)")
+
+    user, token = AuthService.register_user(db, payload.model_dump(), creator=current_user)
+    activation_url = f"/activate?token={token}" if token else None
+
+    return UserCreateResponse(
+        user=UserResponse(**AuthService.serialize_user(user)),
+        activation_token=token,
+        activation_url=activation_url,
+        message="User account created successfully in CWS SMART ARCHIVE.",
+        success=True,
+    )
+
+
+@router.post("/activate")
+def activate_account(
+    payload: AccountActivateRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Activates a user account using the secure one-time activation token and sets password.
+    """
+    session_data = AuthService.activate_account(db, token=payload.token, password=payload.password)
+    return {
+        "success": True,
+        "message": "Account activated successfully. Welcome to CWS SMART ARCHIVE.",
+        **session_data,
+    }
+
+
+@router.post("/login")
+def login(
+    payload: UserLoginRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Authenticates a user via email and hashed password.
+    Issues JWT bearer session token.
+    """
+    session_data = AuthService.authenticate_password(db, email=payload.email, password=payload.password)
+    return {
+        "success": True,
+        "message": "Authentication successful",
+        **session_data,
+    }
+
+
+@router.post("/change-password")
+def change_password(
+    payload: PasswordChangeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Securely changes the password for the authenticated user.
+    """
+    return AuthService.change_password(
+        db=db,
+        user=current_user,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+    )
+
+
+@router.patch("/profile", response_model=CurrentUserResponse)
+def update_profile(
+    payload: UserProfileUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Updates profile details for the authenticated user.
+    """
+    if payload.full_name:
+        current_user.full_name = payload.full_name.strip()
+    if payload.title is not None:
+        current_user.title = payload.title.strip()
+    if payload.organisation:
+        current_user.organisation = payload.organisation.strip()
+    if payload.profile_image is not None:
+        current_user.profile_image = payload.profile_image
+
+    db.commit()
+    db.refresh(current_user)
+
+    perms = get_permissions_for_role(current_user.role)
+    user_dict = AuthService.serialize_user(current_user)
+    return CurrentUserResponse(
+        user=UserResponse(**user_dict),
+        permissions=perms,
+        success=True,
+    )
+
+
+@router.patch("/users/{user_id}/role", response_model=UserResponse)
+def update_user_role(
+    user_id: str,
+    payload: RoleUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),
+):
+    """
+    Administrator endpoint to change a user's assigned role.
+    """
+    updated_user = AuthService.update_role(db, user_id=user_id, new_role=payload.role, admin=current_user)
+    return UserResponse(**AuthService.serialize_user(updated_user))
 
 
 @router.post("/switch-role")
@@ -105,23 +220,9 @@ def list_users(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Lists registered application users."""
+    """Lists registered application users in CWS SMART ARCHIVE."""
     users = db.query(User).all()
-    result = []
-    for u in users:
-        name_parts = u.full_name.split()
-        initials = "".join([p[0] for p in name_parts if p][:2]).upper() or "CW"
-        result.append({
-            "id": u.id,
-            "name": u.full_name,
-            "full_name": u.full_name,
-            "email": u.email,
-            "role": u.role,
-            "title": u.title,
-            "profile_image": u.profile_image,
-            "avatarInitials": initials,
-            "is_active": u.is_active,
-        })
+    result = [AuthService.serialize_user(u) for u in users]
     return {
         "success": True,
         "items": result,

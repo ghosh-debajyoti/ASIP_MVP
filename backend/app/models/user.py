@@ -22,6 +22,11 @@ class User(Base):
     role = Column(String(32), nullable=False, default="viewer")  # admin, reviewer, editor, viewer
     profile_image = Column(String(512), nullable=True)
     title = Column(String(255), nullable=True)
+    organisation = Column(String(255), default="Centre for Wildlife Studies (CWS)", nullable=False)
+    hashed_password = Column(String(255), nullable=True)
+    activation_token = Column(String(255), nullable=True, index=True)
+    activation_token_expires = Column(DateTime(timezone=True), nullable=True)
+    is_activated = Column(Boolean, nullable=False, default=True)
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
