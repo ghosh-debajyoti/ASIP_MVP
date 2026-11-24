@@ -15,6 +15,7 @@ import { FactDetails } from './pages/FactDetails'
 import { FactForm } from './pages/FactForm'
 import { Activity } from './pages/Activity'
 import { Settings } from './pages/Settings'
+import { DrivePage } from './pages/DrivePage'
 import { NotFound } from './pages/NotFound'
 
 const queryClient = new QueryClient({
@@ -45,6 +46,7 @@ export const App: React.FC = () => {
                 <Route path="/facts/:id" element={<FactDetails />} />
                 <Route path="/facts/:id/edit" element={<FactForm />} />
                 <Route path="/activity" element={<Activity />} />
+                <Route path="/drive" element={<DrivePage />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<NotFound />} />
               </Route>

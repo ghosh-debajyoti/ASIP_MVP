@@ -1,4 +1,4 @@
-# Find Anything CWS — Backend API
+# CWS SMART ARCHIVE — Backend API
 
 **Drive-Connected Intelligent Media & Information Discovery Platform**  
 *Centre for Wildlife Studies (CWS)*  

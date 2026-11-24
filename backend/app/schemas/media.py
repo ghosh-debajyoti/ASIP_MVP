@@ -42,6 +42,9 @@ class MediaItemResponse(BaseModel):
     usage_license: Optional[str] = None
     credit_requirements: Optional[str] = None
     consent_status: Optional[str] = None
+    owner_user_id: Optional[str] = None
+    drive_connection_id: Optional[str] = None
+    is_shared: Optional[bool] = True
     created_at: str
     updated_at: str
 

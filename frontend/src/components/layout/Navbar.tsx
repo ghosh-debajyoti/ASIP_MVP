@@ -60,6 +60,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenGlobalSearch }) => {
   const navLinks = [
     { to: '/dashboard', label: 'Dashboard', shortLabel: 'Dashboard' },
     { to: '/media', label: 'Media Library', shortLabel: 'Media' },
+    { to: '/drive', label: 'Google Drive', shortLabel: 'Drive' },
     {
       to: '/ai-review',
       label: 'AI Tag Review',

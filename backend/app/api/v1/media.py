@@ -52,6 +52,7 @@ def list_media(
         sort_by=sort_by,
         page=page,
         page_size=page_size,
+        user=current_user,
     )
 
 
@@ -62,7 +63,7 @@ def get_media_detail(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves detailed media information, including tags and available metadata."""
-    return MediaService.get_media_by_id(db, media_id)
+    return MediaService.get_media_by_id(db, media_id, user=current_user)
 
 
 @router.post("", response_model=MediaItemResponse, status_code=status.HTTP_201_CREATED)

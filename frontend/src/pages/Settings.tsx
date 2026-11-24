@@ -21,6 +21,7 @@ import {
   Layers,
   Key,
   Server,
+  ExternalLink,
 } from 'lucide-react'
 
 export const Settings: React.FC = () => {
@@ -222,6 +223,16 @@ export const Settings: React.FC = () => {
             searchable records, and references. It never automatically moves, renames, edits, or
             deletes original CWS files.
           </Alert>
+
+          <div className="pt-2 flex justify-end">
+            <a
+              href="/drive"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cws-navy text-white text-xs font-semibold hover:bg-cws-navy-900 transition-colors shadow-xs"
+            >
+              <span>Manage & Browse Google Drive</span>
+              <ExternalLink className="w-3.5 h-3.5 text-cws-yellow" />
+            </a>
+          </div>
         </CardContent>
         <CardFooter className="flex items-center justify-between">
           <span className="text-xs text-cws-text-muted">

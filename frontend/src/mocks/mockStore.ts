@@ -1,7 +1,17 @@
 import { MediaItem, MediaFilterParams, TagSuggestion } from '../types/media'
 import { FactItem, FactFilterParams } from '../types/facts'
 import { ActivityLog, ActivityFilterParams } from '../types/activity'
-import { DriveSyncStatus, DashboardStats } from '../types/drive'
+import {
+  DriveSyncStatus,
+  DashboardStats,
+  DriveConnection,
+  DriveConnectUrlResponse,
+  DriveFilesResponse,
+  DriveFileItem,
+  DriveImportRequest,
+  DriveImportResponse,
+  DriveSyncHistoryItem,
+} from '../types/drive'
 import { INITIAL_MOCK_MEDIA } from './mockMedia'
 import { INITIAL_MOCK_FACTS } from './mockFacts'
 import { INITIAL_MOCK_ACTIVITY } from './mockActivity'
@@ -12,6 +22,7 @@ const STORAGE_KEYS = {
   ACTIVITY: 'cws_find_anything_activity_v1',
   DRIVE_SYNC: 'cws_find_anything_drive_sync_v1',
   MOCK_MODE: 'cws_find_anything_mock_mode_v1',
+  DRIVE_CONNECTIONS: 'cws_find_anything_drive_connections_v1',
 }
 
 class MockStore {
@@ -634,6 +645,483 @@ class MockStore {
         resolve(this.driveSync)
       }, 1200)
     })
+  }
+
+  // --- MULTI-USER GOOGLE DRIVE OPERATIONS ---
+  private getCurrentUserRole(): string {
+    return localStorage.getItem('cws_current_role') || 'admin'
+  }
+
+  public getCurrentUserDriveConnection(): DriveConnection {
+    const role = this.getCurrentUserRole()
+    try {
+      const stored = localStorage.getItem('cws_multiuser_drive_connections')
+      if (stored) {
+        const parsed = JSON.parse(stored)
+        if (parsed[role]) {
+          return parsed[role]
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    // Default connected for admin for out-of-the-box evaluation, disconnected for others until they click connect
+    if (role === 'admin') {
+      return {
+        connected: true,
+        connection_id: 'conn-adm-001',
+        google_user_id: 'g-usr-admin',
+        google_email: 'krithi.karanth@cwsindia.org',
+        profile_picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80',
+        connection_status: 'active',
+        connected_at: '2024-03-01T10:00:00Z',
+        last_synced_at: '2024-04-12T18:00:00Z',
+        is_cws_shared: true,
+        configured: true,
+        app_user_id: 'usr-admin',
+        user_name: 'Dr. Krithi K. Karanth',
+      }
+    }
+
+    return {
+      connected: false,
+      connection_status: 'disconnected',
+      configured: true,
+      app_user_id: `usr-${role}`,
+      user_name: role.toUpperCase(),
+    }
+  }
+
+  public connectCurrentUserDrive(customEmail?: string): DriveConnection {
+    const role = this.getCurrentUserRole()
+    const email = customEmail || `${role}.drive@cwsindia.org`
+    const connection: DriveConnection = {
+      connected: true,
+      connection_id: `conn-${role}-${Date.now()}`,
+      google_user_id: `g-usr-${role}`,
+      google_email: email,
+      profile_picture: `https://api.dicebear.com/7.x/initials/svg?seed=${role}`,
+      connection_status: 'active',
+      connected_at: new Date().toISOString(),
+      last_synced_at: new Date().toISOString(),
+      is_cws_shared: role === 'admin',
+      configured: true,
+      app_user_id: `usr-${role}`,
+      user_name: role.toUpperCase(),
+    }
+
+    try {
+      const stored = localStorage.getItem('cws_multiuser_drive_connections')
+      const parsed = stored ? JSON.parse(stored) : {}
+      parsed[role] = connection
+      localStorage.setItem('cws_multiuser_drive_connections', JSON.stringify(parsed))
+    } catch {
+      // ignore
+    }
+
+    this.logActivity({
+      user_name: role.toUpperCase(),
+      user_role: role.charAt(0).toUpperCase() + role.slice(1),
+      action: 'drive_connected',
+      action_label: 'Connected Google Drive Account',
+      entity_type: 'drive_connection',
+      entity_id: connection.connection_id || 'conn',
+      entity_title: `Google Account (${email})`,
+      details: `User authenticated and linked Google Drive (${email}).`,
+    })
+
+    return connection
+  }
+
+  public disconnectCurrentUserDrive(): { success: boolean; message: string } {
+    const role = this.getCurrentUserRole()
+    try {
+      const stored = localStorage.getItem('cws_multiuser_drive_connections')
+      const parsed = stored ? JSON.parse(stored) : {}
+      if (parsed[role]) {
+        parsed[role].connected = false
+        parsed[role].connection_status = 'disconnected'
+        localStorage.setItem('cws_multiuser_drive_connections', JSON.stringify(parsed))
+      }
+    } catch {
+      // ignore
+    }
+
+    this.logActivity({
+      user_name: role.toUpperCase(),
+      user_role: role.charAt(0).toUpperCase() + role.slice(1),
+      action: 'drive_disconnected',
+      action_label: 'Disconnected Google Drive Account',
+      entity_type: 'drive_connection',
+      entity_id: 'conn-disc',
+      entity_title: `Google Account for ${role}`,
+      details: 'Unlinked Google Drive account. Original files were not modified.',
+    })
+
+    return {
+      success: true,
+      message: 'Google Drive disconnected successfully. Original files were preserved.',
+    }
+  }
+
+  public getMockConnectUrl(): DriveConnectUrlResponse {
+    return {
+      auth_url: '/drive?connected=true&mock=true',
+      state: 'mock_state_token',
+      configured: true,
+      message: 'Simulated multi-user Google OAuth connection flow.',
+    }
+  }
+
+  public listMockDriveFiles(params?: {
+    folder_id?: string
+    search?: string
+    mime_filter?: string
+  }): DriveFilesResponse {
+    const role = this.getCurrentUserRole()
+    const folderId = params?.folder_id || 'root'
+    const search = params?.search?.toLowerCase() || ''
+    const filter = params?.mime_filter?.toLowerCase() || ''
+
+    // Role-specific mock library
+    let folders: Array<{ id: string; name: string; parent_id: string }> = []
+    let files: DriveFileItem[] = []
+
+    if (role === 'reviewer') {
+      folders = [
+        { id: 'fld_rev_01', name: 'Wayanad Forest Division Surveys', parent_id: 'root' },
+        { id: 'fld_rev_02', name: 'Species Identification Submissions', parent_id: 'root' },
+        { id: 'fld_rev_sub_01', name: 'Canopy Camera Trap Batch A', parent_id: 'fld_rev_01' },
+      ]
+      files = [
+        {
+          id: 'gdrive_rev_001',
+          name: 'WAYANAD_ELEPHANT_CORRIDOR_SURVEY_2024.jpg',
+          mime_type: 'image/jpeg',
+          is_folder: false,
+          size: 5120000,
+          created_time: '2024-02-10T09:30:00Z',
+          modified_time: '2024-02-10T11:20:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_rev_001/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1557050543-4d5f4e07ef46?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_rev_002',
+          name: 'WAYANAD_ANNUAL_WILDLIFE_CENSUS_REPORT.pdf',
+          mime_type: 'application/pdf',
+          is_folder: false,
+          size: 2400000,
+          created_time: '2024-01-15T08:00:00Z',
+          modified_time: '2024-01-15T08:00:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_rev_002/view',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_rev_003',
+          name: 'DHOLE_PACK_WAYANAD_BORDER_TRAIL.mp4',
+          mime_type: 'video/mp4',
+          is_folder: false,
+          size: 38400000,
+          created_time: '2024-02-18T14:10:00Z',
+          modified_time: '2024-02-18T14:10:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_rev_003/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1544979590-37e9b47eb705?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'fld_rev_01',
+        },
+        {
+          id: 'gdrive_rev_004',
+          name: 'MALABAR_GIANT_SQUIRREL_FEEDING.jpg',
+          mime_type: 'image/jpeg',
+          is_folder: false,
+          size: 4200000,
+          created_time: '2024-03-01T10:15:00Z',
+          modified_time: '2024-03-01T10:15:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_rev_004/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1549608276-5786777e6587?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'fld_rev_sub_01',
+        },
+      ]
+    } else if (role === 'editor') {
+      folders = [
+        { id: 'fld_ed_01', name: 'Community Workshop Outreach 2024', parent_id: 'root' },
+        { id: 'fld_ed_02', name: 'Press & Publication Media Kits', parent_id: 'root' },
+      ]
+      files = [
+        {
+          id: 'gdrive_ed_001',
+          name: 'WILD_SEVE_FARMER_INTERACTION_GUNDLUPET.jpg',
+          mime_type: 'image/jpeg',
+          is_folder: false,
+          size: 3950000,
+          created_time: '2024-02-25T11:00:00Z',
+          modified_time: '2024-02-25T11:00:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_ed_001/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1577495508048-b635879837f1?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_ed_002',
+          name: 'CWS_ANNUAL_REPORT_INFOGRAPHICS.pdf',
+          mime_type: 'application/pdf',
+          is_folder: false,
+          size: 5200000,
+          created_time: '2024-01-30T16:20:00Z',
+          modified_time: '2024-01-30T16:20:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_ed_002/view',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_ed_003',
+          name: 'COMMUNITY_LIVELIHOODS_AUDIO_CLIPS.mp4',
+          mime_type: 'video/mp4',
+          is_folder: false,
+          size: 61200000,
+          created_time: '2024-03-05T13:40:00Z',
+          modified_time: '2024-03-05T13:40:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_ed_003/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1540573133985-87b6da6d54a9?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'fld_ed_01',
+        },
+      ]
+    } else {
+      // Admin / Default
+      folders = [
+        { id: 'fld_adm_01', name: 'Bandipur Tiger Camera Traps 2024', parent_id: 'root' },
+        { id: 'fld_adm_02', name: 'Western Ghats Long-Term Research', parent_id: 'root' },
+        { id: 'fld_adm_sub_01', name: 'Block 4 Night Transects', parent_id: 'fld_adm_01' },
+      ]
+      files = [
+        {
+          id: 'gdrive_adm_001',
+          name: 'CWS_BANDIPUR_MALE_TIGER_TRAIL_01.jpg',
+          mime_type: 'image/jpeg',
+          is_folder: false,
+          size: 4821000,
+          created_time: '2024-01-10T14:20:00Z',
+          modified_time: '2024-01-10T14:20:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_adm_001/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1561731216-c3a4d99437d5?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_adm_002',
+          name: 'KABINI_LEOPARD_RESTING_TREE.jpg',
+          mime_type: 'image/jpeg',
+          is_folder: false,
+          size: 6540000,
+          created_time: '2024-02-11T08:15:00Z',
+          modified_time: '2024-02-11T08:15:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_adm_002/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1456926631375-92c8ce872def?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_adm_003',
+          name: 'WESTERN_GHATS_ECOSYSTEM_HEALTH_REPORT_2024.pdf',
+          mime_type: 'application/pdf',
+          is_folder: false,
+          size: 8900000,
+          created_time: '2024-03-01T10:00:00Z',
+          modified_time: '2024-03-01T10:00:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_adm_003/view',
+          parent_id: 'root',
+        },
+        {
+          id: 'gdrive_adm_004',
+          name: 'ELEPHANT_HERD_CROSSING_KABINI_SUMMER.mp4',
+          mime_type: 'video/mp4',
+          is_folder: false,
+          size: 84300000,
+          created_time: '2024-03-13T12:30:00Z',
+          modified_time: '2024-03-13T12:30:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_adm_004/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1549366021-9f761d450615?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'fld_adm_01',
+        },
+        {
+          id: 'gdrive_adm_005',
+          name: 'NIGHT_CAMERA_TRAP_SLOTH_BEAR.jpg',
+          mime_type: 'image/jpeg',
+          is_folder: false,
+          size: 3670000,
+          created_time: '2024-03-14T22:15:00Z',
+          modified_time: '2024-03-14T22:15:00Z',
+          web_view_link: 'https://drive.google.com/file/d/gdrive_adm_005/view',
+          thumbnail_url: 'https://images.unsplash.com/photo-1589656966895-2f33e7653819?auto=format&fit=crop&w=800&q=80',
+          parent_id: 'fld_adm_sub_01',
+        },
+      ]
+    }
+
+    // Mark already imported files
+    const existingFileIds = new Set(this.media.map(m => m.drive_file_id))
+    files = files.map(f => ({
+      ...f,
+      already_imported: existingFileIds.has(f.id),
+    }))
+
+    // Filter by search or current folder
+    let displayedFolders = folders
+      .filter(f => f.parent_id === folderId)
+      .map(f => ({
+        id: f.id,
+        name: f.name,
+        mime_type: 'application/vnd.google-apps.folder',
+        is_folder: true,
+        parent_id: f.parent_id,
+      }))
+
+    let displayedFiles = files.filter(f => {
+      if (search) {
+        return f.name.toLowerCase().includes(search)
+      }
+      return f.parent_id === folderId
+    })
+
+    if (filter) {
+      displayedFiles = displayedFiles.filter(f => {
+        if (filter === 'image') return f.mime_type.startsWith('image/')
+        if (filter === 'video') return f.mime_type.startsWith('video/')
+        if (filter === 'pdf') return f.mime_type === 'application/pdf'
+        if (filter === 'document') return f.mime_type.includes('pdf') || f.mime_type.includes('document')
+        return true
+      })
+    }
+
+    if (search) {
+      displayedFolders = [] // direct search reveals files
+    }
+
+    // Calculate breadcrumbs
+    const breadcrumbs = [{ id: 'root', name: 'My Google Drive' }]
+    let curr = folderId
+    const chain = []
+    while (curr && curr !== 'root') {
+      const fObj = folders.find(f => f.id === curr)
+      if (fObj) {
+        chain.unshift({ id: fObj.id, name: fObj.name })
+        curr = fObj.parent_id
+      } else {
+        break
+      }
+    }
+    breadcrumbs.push(...chain)
+
+    const currentFolder =
+      folderId === 'root'
+        ? { id: 'root', name: 'My Google Drive' }
+        : folders.find(f => f.id === folderId) || { id: folderId, name: folderId }
+
+    const combined: DriveFileItem[] = [...displayedFolders, ...displayedFiles]
+
+    return {
+      files: combined,
+      next_page_token: undefined,
+      current_folder: currentFolder,
+      breadcrumbs,
+      total_count: combined.length,
+      success: true,
+    }
+  }
+
+  public importMockDriveFiles(data: DriveImportRequest): DriveImportResponse {
+    const role = this.getCurrentUserRole()
+    const { files } = this.listMockDriveFiles()
+    const existingFileIds = new Set(this.media.map(m => m.drive_file_id))
+
+    const imported_items: any[] = []
+    const skipped_items: any[] = []
+
+    for (const fid of data.file_ids) {
+      if (existingFileIds.has(fid)) {
+        skipped_items.push({ file_id: fid, reason: 'Already in archive' })
+        continue
+      }
+      const fileMeta = files.find(f => f.id === fid)
+      if (!fileMeta || fileMeta.is_folder) {
+        skipped_items.push({ file_id: fid, reason: 'Not an importable media file' })
+        continue
+      }
+
+      const isVideo = fileMeta.mime_type.startsWith('video/')
+      const newMedia: MediaItem = {
+        id: `med-imp-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+        drive_file_id: fid,
+        file_name: fileMeta.name,
+        mime_type: fileMeta.mime_type,
+        media_type: isVideo ? 'video' : 'image',
+        drive_url: fileMeta.web_view_link || `https://drive.google.com/file/d/${fid}/view`,
+        thumbnail_url: fileMeta.thumbnail_url || 'https://images.unsplash.com/photo-1557050543-4d5f4e07ef46?auto=format&fit=crop&w=800&q=80',
+        file_size_bytes: fileMeta.size || 4000000,
+        description: `Imported from Google Drive: ${fileMeta.name}`,
+        species_common: fileMeta.name.includes('TIGER') ? 'Tiger' : fileMeta.name.includes('ELEPHANT') ? 'Asian Elephant' : undefined,
+        location: data.location || 'Western Ghats, India',
+        capture_date: '2024-03-01',
+        photographer: data.photographer || 'CWS Field Staff',
+        programme: data.programme || 'Species Monitoring',
+        keywords: ['Google Drive Import', 'Wildlife'],
+        usage_rights_status: 'known',
+        review_status: 'pending',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        ai_suggested_tags: ['Fauna', 'Wildlife'],
+        verified_tags: [],
+        detailed_tags: [],
+      }
+
+      this.media.unshift(newMedia)
+      imported_items.push({
+        id: newMedia.id,
+        drive_file_id: fid,
+        file_name: fileMeta.name,
+        media_type: newMedia.media_type,
+        is_shared: !!data.share_to_cws,
+      })
+    }
+
+    this.save()
+
+    this.logActivity({
+      user_name: role.toUpperCase(),
+      user_role: role.charAt(0).toUpperCase() + role.slice(1),
+      action: 'drive_imported',
+      action_label: 'Imported Files to Archive',
+      entity_type: 'media',
+      entity_id: 'imp-mock',
+      entity_title: `${imported_items.length} files from Drive`,
+      details: `Imported ${imported_items.length} files from Google Drive to CWS Smart Archive.`,
+    })
+
+    return {
+      imported_count: imported_items.length,
+      skipped_count: skipped_items.length,
+      total_selected: data.file_ids.length,
+      imported_items,
+      skipped_items,
+      message: `Successfully added ${imported_items.length} files to archive (${skipped_items.length} skipped duplicates).`,
+      success: true,
+    }
+  }
+
+  public getDriveSyncHistory(): { success: boolean; items: DriveSyncHistoryItem[] } {
+    return {
+      success: true,
+      items: [
+        {
+          id: 'log-001',
+          started_at: '2024-04-12T17:58:00Z',
+          completed_at: '2024-04-12T18:00:00Z',
+          status: 'success',
+          files_scanned: 148,
+          files_added: 4,
+          files_updated: 2,
+          files_skipped: 1,
+          triggered_by: 'Dr. Krithi K. Karanth',
+        },
+      ],
+    }
   }
 
   // --- DASHBOARD STATS ---

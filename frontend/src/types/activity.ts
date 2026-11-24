@@ -9,6 +9,9 @@ export type ActivityAction =
   | 'fact_approved'
   | 'fact_marked_outdated'
   | 'drive_synced'
+  | 'drive_connected'
+  | 'drive_disconnected'
+  | 'drive_imported'
   | 'ai_tagging_triggered'
 
 export interface ActivityLog {
@@ -17,7 +20,7 @@ export interface ActivityLog {
   user_role: string
   action: ActivityAction
   action_label: string
-  entity_type: 'media' | 'fact' | 'ai_review' | 'drive'
+  entity_type: 'media' | 'fact' | 'ai_review' | 'drive' | 'drive_connection'
   entity_id: string
   entity_title: string
   timestamp: string

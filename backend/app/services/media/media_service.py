@@ -6,7 +6,7 @@ from app.models.media import Media
 from app.models.media_tag import MediaTag
 from app.models.activity_log import ActivityLog
 from app.models.user import User
-from app.core.exceptions import NotFoundException, DuplicateResourceException
+from app.core.exceptions import NotFoundException, DuplicateResourceException, PermissionDeniedException
 
 
 class MediaService:
@@ -66,6 +66,9 @@ class MediaService:
             "usage_license": media.usage_license,
             "credit_requirements": media.credit_requirements,
             "consent_status": media.consent_status,
+            "owner_user_id": media.owner_user_id,
+            "drive_connection_id": media.drive_connection_id,
+            "is_shared": media.is_shared,
             "created_at": media.created_at.isoformat() if media.created_at else "",
             "updated_at": media.updated_at.isoformat() if media.updated_at else "",
         }
@@ -87,8 +90,19 @@ class MediaService:
         sort_by: Optional[str] = "recently_indexed",
         page: int = 1,
         page_size: int = 20,
+        user: Optional[User] = None,
     ) -> Dict[str, Any]:
         query = db.query(Media)
+
+        # Enforce multi-user isolation: personal unshared drive files are private to owner
+        if user and user.role != "admin":
+            query = query.filter(
+                or_(
+                    Media.owner_user_id == user.id,
+                    Media.is_shared == True,
+                    Media.owner_user_id.is_(None),
+                )
+            )
 
         # Filters
         if media_type and media_type.lower() != "all":
@@ -178,10 +192,14 @@ class MediaService:
         }
 
     @classmethod
-    def get_media_by_id(cls, db: Session, media_id: str) -> Dict[str, Any]:
+    def get_media_by_id(cls, db: Session, media_id: str, user: Optional[User] = None) -> Dict[str, Any]:
         media = db.query(Media).filter(Media.id == media_id).first()
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
+
+        if user and user.role != "admin" and not media.is_shared and media.owner_user_id and media.owner_user_id != user.id:
+            raise PermissionDeniedException("Access to this private Drive asset is restricted to its owner.")
+
         return cls.serialize_media_item(media)
 
     @classmethod

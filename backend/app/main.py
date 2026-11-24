@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Find Anything CWS API",
+    title="CWS SMART ARCHIVE API",
     description="Drive-Connected Intelligent Media & Information Discovery Platform for Centre for Wildlife Studies",
     version="1.0.0",
     lifespan=lifespan,
@@ -120,7 +120,7 @@ def health_check():
 @app.get("/", tags=["Health"])
 def root():
     return {
-        "message": "Find Anything CWS API is active.",
+        "message": "CWS SMART ARCHIVE API is active.",
         "documentation": "/docs",
         "health": "/health",
     }

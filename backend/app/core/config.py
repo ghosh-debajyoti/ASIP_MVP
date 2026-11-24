@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "Find Anything CWS API"
+    APP_NAME: str = "CWS SMART ARCHIVE API"
     APP_ENV: str = "development"
     APP_SECRET_KEY: str = "cws-dev-secret-key-change-in-production-long-random-string"
     DEBUG: bool = True
@@ -18,7 +18,9 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/auth/google/callback"
-    GOOGLE_DRIVE_SCOPES: str = "https://www.googleapis.com/auth/drive.readonly"
+    GOOGLE_DRIVE_REDIRECT_URI: str = "http://localhost:8000/api/drive/callback"
+    GOOGLE_DRIVE_SCOPES: str = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile"
+    ENCRYPTION_KEY: str = ""
 
     # Google Cloud & AI
     GOOGLE_CLOUD_PROJECT: str = ""

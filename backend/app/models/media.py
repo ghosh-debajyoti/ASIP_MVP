@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, BigInteger, Text, DateTime, JSON, Index
+from sqlalchemy import Column, String, BigInteger, Text, DateTime, JSON, Index, Boolean, ForeignKey
 from sqlalchemy.orm import relationship
 from app.database.base import Base
 
@@ -44,7 +44,13 @@ class Media(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
+    owner_user_id = Column(String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    drive_connection_id = Column(String(64), ForeignKey("drive_connections.id", ondelete="SET NULL"), nullable=True, index=True)
+    is_shared = Column(Boolean, default=False, nullable=False, index=True)
+
     tags = relationship("MediaTag", back_populates="media", cascade="all, delete-orphan", order_by="MediaTag.created_at")
+    drive_connection = relationship("DriveConnection", back_populates="media_items")
+    owner = relationship("User", foreign_keys=[owner_user_id])
 
     __table_args__ = (
         Index("ix_media_search_composite", "species_common", "location", "photographer"),
