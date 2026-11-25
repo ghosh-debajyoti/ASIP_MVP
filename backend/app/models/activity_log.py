@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Text, DateTime, JSON, Index
+from sqlalchemy import Column, String, Text, DateTime, Index
 from app.database.base import Base
 
 
@@ -19,13 +19,12 @@ class ActivityLog(Base):
     user_id = Column(String(64), index=True, nullable=True)
     user_name = Column(String(255), nullable=False)
     user_role = Column(String(64), nullable=False)
-    action = Column(String(64), index=True, nullable=False)  # event_type
+    action = Column(String(64), index=True, nullable=False)
     action_label = Column(String(255), nullable=False)
-    entity_type = Column(String(64), index=True, nullable=False)  # media, fact, ai_review, drive, category, tag
-    entity_id = Column(String(64), index=True, nullable=False)  # related_image_id where applicable
+    entity_type = Column(String(64), index=True, nullable=False)  # media, fact, ai_review, drive
+    entity_id = Column(String(64), index=True, nullable=False)
     entity_title = Column(String(255), nullable=False)
-    details = Column(Text, nullable=True)  # event description
-    metadata_json = Column(JSON, default=dict, nullable=True)  # relevant metadata
+    details = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
 
     __table_args__ = (

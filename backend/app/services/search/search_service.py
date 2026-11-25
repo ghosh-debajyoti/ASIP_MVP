@@ -1,7 +1,7 @@
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
 from app.models.user import User
-from app.services.search.ai_search_service import AISearchService
+from app.services.media.media_service import MediaService
 from app.services.facts.facts_service import FactsService
 
 
@@ -11,31 +11,24 @@ class UnifiedSearchService:
         cls,
         db: Session,
         query: str,
-        search_mode: str = "keyword",
-        category: Optional[str] = None,
-        storage_source: Optional[str] = None,
         limit_per_module: int = 5,
         user: Optional[User] = None,
     ) -> Dict[str, Any]:
         """
-        Executes unified search across both Wildlife Media (AI-powered keyword/visual/semantic)
-        and Approved Facts.
+        Executes unified search across both Wildlife Media and Approved Facts.
+        Returns grouped results conforming to Section 10 of the backend specification.
         """
         if not query or not query.strip():
             return {
                 "media": [],
-                "images": [],
                 "facts": [],
                 "total": 0,
                 "success": True,
             }
 
-        media_res = AISearchService.search_images(
+        media_res = MediaService.get_media_list(
             db=db,
-            query=query,
-            search_mode=search_mode,
-            category=category,
-            storage_source=storage_source,
+            search=query,
             page=1,
             page_size=limit_per_module,
             user=user,
@@ -53,7 +46,6 @@ class UnifiedSearchService:
 
         return {
             "media": media_res["items"],
-            "images": media_res["items"],
             "facts": facts_res["items"],
             "total": total_count,
             "success": True,

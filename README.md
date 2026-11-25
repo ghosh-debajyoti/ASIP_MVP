@@ -13,7 +13,6 @@
 2. **AI Tagging & Human-in-the-Loop Review**: Vision/AI auto-suggests species, behaviors, and environmental tags; designated researchers and admins verify or reject them before final publication.
 3. **Institutional Fact Repository & Lineage**: Strict versioning, approval workflows, and attribution (source document, reporting period, reviewer) for all institutional facts.
 4. **Role-Based Access Control**: Four granular roles (`Admin`, `Reviewer`, `Editor`, `Viewer`) with persona switching for seamless MVP evaluation.
-5. **Multi-User Google Drive Integration**: Independent OAuth connection per user with AES/Fernet encrypted token storage and isolated browsing.
 
 ---
 
@@ -70,9 +69,9 @@ npm run dev
 
 ## 🧪 Testing & Verification
 
-### Backend Automated Test Suite (46 Tests)
+### Backend Automated Test Suite (31 Tests)
 ```bash
-# Run pytest across all suites (auth, media, ai review, drive sync, facts, security, multi-user drive)
+# Run pytest across all suites (auth, media, ai review, drive sync, facts, security)
 python3 -m pytest backend/tests/ -v
 ```
 
@@ -93,13 +92,13 @@ ASIP_MVP/
 ├── backend/                # Python FastAPI Backend
 │   ├── app/
 │   │   ├── api/            # API Routers (/api/v1/ media, facts, drive, ai, etc.)
-│   │   ├── core/           # Config, security, permissions, encryption, exceptions
-│   │   ├── database/       # SQLAlchemy engine, session, Base, migrations
-│   │   ├── models/         # SQLAlchemy ORM models (User, DriveConnection, Media, Fact, etc.)
+│   │   ├── core/           # Config, security, permissions, exceptions
+│   │   ├── database/       # SQLAlchemy engine, session, Base
+│   │   ├── models/         # SQLAlchemy ORM models
 │   │   ├── schemas/        # Pydantic schemas
-│   │   └── services/       # Drive indexing, AI tagging, facts, auth, multiuser drive
-│   ├── scripts/            # Seed data and admin provisioning scripts
-│   ├── tests/              # Pytest automated test suite (46 tests)
+│   │   └── services/       # Drive indexing, AI tagging, facts, auth
+│   ├── scripts/            # Seed data scripts
+│   ├── tests/              # Pytest automated test suite (31 tests)
 │   ├── requirements.txt    # Python dependencies
 │   └── .env.example        # Environment variables template
 └── frontend/               # React 18 + Vite + TypeScript Frontend
@@ -107,8 +106,8 @@ ASIP_MVP/
     │   ├── components/     # UI, Layout, Modal components
     │   ├── context/        # Auth and Toast contexts
     │   ├── mocks/          # In-browser mock store fallback
-    │   ├── pages/          # Dashboard, Media, AI Review, Facts, Drive, Settings
-    │   ├── services/       # API clients for drive, media, facts, ai, auth
+    │   ├── pages/          # Dashboard, Media, AI Review, Facts, Settings
+    │   ├── services/       # API clients for drive, media, facts, ai
     │   └── types/          # TypeScript domain models
     ├── package.json        # Node dependencies & scripts
     └── vite.config.ts      # Vite config with /api reverse proxy

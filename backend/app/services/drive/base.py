@@ -20,19 +20,3 @@ class BaseDriveAdapter(ABC):
             }
         """
         pass
-
-    def get_start_page_token(self) -> str:
-        """Retrieve initial page token for Drive Changes API tracking."""
-        return "mock_start_token_1"
-
-    def list_changes(self, page_token: str, page_size: int = 100) -> Dict[str, Any]:
-        """
-        Retrieve changes list from Google Drive Changes API.
-        Returns:
-            {
-                "changes": List[Dict[str, Any]],
-                "next_page_token": Optional[str],
-                "new_start_page_token": Optional[str],
-            }
-        """
-        return {"changes": [], "next_page_token": None, "new_start_page_token": page_token}

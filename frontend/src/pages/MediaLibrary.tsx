@@ -5,7 +5,6 @@ import { mediaService } from '../services/media.service'
 import { MediaFilterParams, MediaItem } from '../types/media'
 import { MediaFilters } from '../components/media/MediaFilters'
 import { MediaCard } from '../components/media/MediaCard'
-import { MediaClassificationModal } from '../components/media/MediaClassificationModal'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -84,14 +83,6 @@ export const MediaLibrary: React.FC = () => {
         else searchParams.delete('search')
         setSearchParams(searchParams, { replace: true })
       }
-      if ('category' in newFilters) {
-        if (newFilters.category && newFilters.category !== 'all') {
-          searchParams.set('category', newFilters.category)
-        } else {
-          searchParams.delete('category')
-        }
-      }
-      setSearchParams(searchParams, { replace: true })
       return updated
     })
   }
@@ -178,7 +169,13 @@ export const MediaLibrary: React.FC = () => {
       />
 
       {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+        <div
+          className={
+            viewMode === 'grid'
+              ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
+              : 'space-y-3'
+          }
+        >
           {Array.from({ length: 8 }).map((_, i) => (
             <Skeleton
               key={i}
@@ -215,12 +212,11 @@ export const MediaLibrary: React.FC = () => {
           )}
         </div>
       ) : (
-        /* Image Gallery */
         <div
           className={
-            viewMode === 'list'
-              ? 'space-y-3'
-              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
+            viewMode === 'grid'
+              ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5'
+              : 'space-y-3'
           }
         >
           {pagedItems.map(item => (
@@ -248,7 +244,6 @@ export const MediaLibrary: React.FC = () => {
               onClick={() => handleFilterChange({ page: currentPage - 1 })}
               leftIcon={<ChevronLeft className="w-4 h-4" />}
             >
-              <ChevronLeft className="w-4 h-4 mr-1" />
               Previous
             </Button>
             <Button
@@ -259,7 +254,6 @@ export const MediaLibrary: React.FC = () => {
               rightIcon={<ChevronRight className="w-4 h-4" />}
             >
               Next
-              <ChevronRight className="w-4 h-4 ml-1" />
             </Button>
           </div>
         </div>

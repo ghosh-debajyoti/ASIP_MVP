@@ -90,15 +90,6 @@ export interface MediaItem {
   consent_status?: string | null
   created_at: string
   updated_at: string
-  // AI classification & Cloud Storage extensions
-  drive_thumbnail_link?: string
-  categories?: string[]
-  ai_confidence?: number
-  detected_objects?: string[]
-  visual_elements?: string[]
-  ai_description?: string
-  storage_source?: StorageSource
-  is_favourite?: boolean
 }
 
 export interface MediaFilterParams {

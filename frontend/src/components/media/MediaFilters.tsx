@@ -11,8 +11,8 @@ interface MediaFiltersProps {
   filters: MediaFilterParams
   onFilterChange: (newFilters: Partial<MediaFilterParams>) => void
   onReset: () => void
-  viewMode: 'grid' | 'masonry' | 'list'
-  onViewModeChange: (mode: 'grid' | 'masonry' | 'list') => void
+  viewMode: 'grid' | 'list'
+  onViewModeChange: (mode: 'grid' | 'list') => void
   totalResults: number
 }
 
@@ -82,7 +82,7 @@ export const MediaFilters: React.FC<MediaFiltersProps> = ({
               }`}
               title="Grid View"
             >
-              <span>{cat}</span>
+              <LayoutGrid className="w-4 h-4" />
             </button>
             <button
               type="button"
@@ -173,125 +173,7 @@ export const MediaFilters: React.FC<MediaFiltersProps> = ({
               <strong className="text-slate-900">{totalResults}</strong> item{totalResults === 1 ? '' : 's'}
             </span>
           </div>
-
-          {/* Search Mode Toggle Buttons */}
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200 text-xs shrink-0 self-start md:self-auto">
-            <button
-              onClick={() => onFilterChange({ searchMode: 'keyword' })}
-              className={`px-2.5 py-1 rounded-md transition-all font-medium ${
-                currentSearchMode === 'keyword'
-                  ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Keyword
-            </button>
-            <button
-              onClick={() => onFilterChange({ searchMode: 'visual' })}
-              className={`px-2.5 py-1 rounded-md transition-all font-medium flex items-center gap-1 ${
-                currentSearchMode === 'visual'
-                  ? 'bg-white text-indigo-700 shadow-xs font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Sparkles className="w-3 h-3 text-indigo-600" />
-              <span>AI Visual</span>
-            </button>
-            <button
-              onClick={() => onFilterChange({ searchMode: 'nlp' })}
-              className={`px-2.5 py-1 rounded-md transition-all font-medium ${
-                currentSearchMode === 'nlp'
-                  ? 'bg-white text-indigo-700 shadow-xs font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Natural Language
-            </button>
-          </div>
-        </div>
-
-        {/* Second Row: Storage Source, Date Range, Favourites & View Modes */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Storage Source Filter */}
-            <select
-              value={filters.storageSource || 'all'}
-              onChange={e => onFilterChange({ storageSource: e.target.value as any, page: 1 })}
-              className="text-xs rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
-            >
-              <option value="all">All Storage Sources</option>
-              <option value="google_drive">Google Drive</option>
-              <option value="box">Box Cloud</option>
-            </select>
-
-            {/* Sort Selector */}
-            <select
-              value={filters.sortBy || 'newest_capture'}
-              onChange={e => onFilterChange({ sortBy: e.target.value as any })}
-              className="text-xs rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium"
-            >
-              <option value="newest_capture">Newest Capture</option>
-              <option value="oldest_capture">Oldest Capture</option>
-              <option value="recently_indexed">Recently Indexed</option>
-              <option value="name_asc">Filename: A to Z</option>
-            </select>
-
-            {/* Favourites Only Filter */}
-            <button
-              onClick={() => onFilterChange({ favouriteOnly: !filters.favouriteOnly, page: 1 })}
-              className={`px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5 font-medium transition-colors ${
-                filters.favouriteOnly
-                  ? 'bg-rose-50 border-rose-200 text-rose-700 font-semibold'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Heart className={`w-3.5 h-3.5 ${filters.favouriteOnly ? 'fill-current text-rose-600' : 'text-slate-400'}`} />
-              <span>Favourites Only</span>
-            </button>
-
-            {/* Reset Filters */}
-            {(filters.search || filters.category !== 'all' || (filters.storageSource && filters.storageSource !== 'all') || filters.favouriteOnly) && (
-              <button
-                onClick={onReset}
-                className="text-slate-500 hover:text-indigo-600 px-2 py-1 rounded hover:bg-slate-50 transition-colors"
-              >
-                Clear all
-              </button>
-            )}
-          </div>
-
-          {/* Right: Results Count & View Toggle */}
-          <div className="flex items-center gap-3">
-            <span className="text-slate-400 text-xs">
-              Showing <strong className="text-slate-700">{totalResults}</strong> {totalResults === 1 ? 'image' : 'images'}
-            </span>
-
-            <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden bg-slate-50 p-0.5">
-              <button
-                onClick={() => onViewModeChange('grid')}
-                className={`p-1.5 rounded transition-colors ${
-                  viewMode === 'grid'
-                    ? 'bg-white text-slate-900 font-bold shadow-xs'
-                    : 'text-slate-400 hover:text-slate-700'
-                }`}
-                title="Grid View"
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => onViewModeChange('list')}
-                className={`p-1.5 rounded transition-colors ${
-                  viewMode === 'list'
-                    ? 'bg-white text-slate-900 font-bold shadow-xs'
-                    : 'text-slate-400 hover:text-slate-700'
-                }`}
-                title="List View"
-              >
-                <List className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
       {hasActiveFilters && (

@@ -375,32 +375,3 @@ class MockDriveAdapter(BaseDriveAdapter):
             "next_page_token": None,
             "total_scanned": len(tree["files"]),
         }
-
-    def get_start_page_token(self) -> str:
-        return f"mock_token_{self.user_identifier}_v1"
-
-    def list_changes(self, page_token: str, page_size: int = 100) -> Dict[str, Any]:
-        tree = self._get_user_tree(self.user_identifier)
-        changes = []
-        for f in tree["files"]:
-            changes.append({
-                "fileId": f["id"],
-                "removed": False,
-                "file": {
-                    "id": f["id"],
-                    "name": f["name"],
-                    "mimeType": f["mimeType"],
-                    "trashed": False,
-                    "size": f.get("size"),
-                    "createdTime": f.get("createdTime"),
-                    "modifiedTime": f.get("modifiedTime"),
-                    "thumbnailLink": f.get("thumbnailLink"),
-                    "webViewLink": f.get("webViewLink"),
-                    "md5Checksum": f.get("md5Checksum", "mock_checksum_hash"),
-                },
-            })
-        return {
-            "changes": changes,
-            "next_page_token": None,
-            "new_start_page_token": f"mock_token_{self.user_identifier}_v2",
-        }

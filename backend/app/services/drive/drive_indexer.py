@@ -6,9 +6,6 @@ from app.models.media import Media
 from app.models.sync_log import SyncLog
 from app.models.activity_log import ActivityLog
 from app.models.user import User
-from app.models.storage_connection import StorageConnection
-from app.models.cloud_file import CloudFile
-from app.models.sync_job import SyncJob
 from app.core.config import settings
 from app.services.drive.real_drive_adapter import RealGoogleDriveAdapter
 from app.services.drive.mock_drive_adapter import MockDriveAdapter
@@ -138,76 +135,6 @@ class DriveIndexerService:
             sync_log.files_skipped = files_skipped
             sync_log.error_count = error_count
             sync_log.completed_at = datetime.now(timezone.utc)
-
-            # Ensure StorageConnection and SyncJob records
-            storage_conn = (
-                db.query(StorageConnection)
-                .filter(
-                    StorageConnection.user_id == user.id,
-                    StorageConnection.provider == "google_drive",
-                )
-                .first()
-            )
-            if not storage_conn:
-                storage_conn = StorageConnection(
-                    user_id=user.id,
-                    provider="google_drive",
-                    account_email=user.email or "archive.media@cwsindia.org",
-                    connection_status="active",
-                    connected_at=now,
-                    last_synced_at=sync_log.completed_at,
-                )
-                db.add(storage_conn)
-                db.commit()
-                db.refresh(storage_conn)
-            else:
-                storage_conn.last_synced_at = sync_log.completed_at
-
-            sync_job = SyncJob(
-                storage_connection_id=storage_conn.id,
-                user_id=user.id,
-                job_type=sync_type if sync_type != "manual" else "initial_drive_scan",
-                status="completed",
-                progress=100,
-                files_scanned=files_scanned,
-                files_added=files_added,
-                files_updated=files_updated,
-                files_deleted=0,
-                started_at=now,
-                completed_at=sync_log.completed_at,
-            )
-            db.add(sync_job)
-
-            # Mirror discovered files into cloud_files
-            for file_item in discovered_files:
-                fid = file_item.get("id")
-                if not fid:
-                    continue
-                cf = (
-                    db.query(CloudFile)
-                    .filter(
-                        CloudFile.storage_connection_id == storage_conn.id,
-                        CloudFile.drive_file_id == fid,
-                    )
-                    .first()
-                )
-                if not cf:
-                    db.add(
-                        CloudFile(
-                            storage_connection_id=storage_conn.id,
-                            user_id=user.id,
-                            drive_file_id=fid,
-                            file_name=file_item.get("name", fid),
-                            mime_type=file_item.get("mimeType", "image/jpeg"),
-                            file_size_bytes=file_item.get("size"),
-                            web_view_link=file_item.get("webViewLink"),
-                            thumbnail_link=file_item.get("thumbnailLink"),
-                            is_trashed=False,
-                            sync_status="synced",
-                        )
-                    )
-                else:
-                    cf.updated_at = now
 
             # Record activity log
             activity = ActivityLog(

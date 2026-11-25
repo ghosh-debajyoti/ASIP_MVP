@@ -44,28 +44,6 @@ def run_schema_migrations(engine: Engine):
                         conn.exec_driver_sql("ALTER TABLE media ADD COLUMN drive_connection_id VARCHAR(64)")
                     if "is_shared" not in media_cols:
                         conn.exec_driver_sql("ALTER TABLE media ADD COLUMN is_shared BOOLEAN DEFAULT 0")
-                    if "storage_source" not in media_cols:
-                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN storage_source VARCHAR(32) DEFAULT 'google_drive'")
-                    if "ai_description" not in media_cols:
-                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN ai_description TEXT")
-                    if "ai_confidence" not in media_cols:
-                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN ai_confidence FLOAT")
-                    if "detected_objects" not in media_cols:
-                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN detected_objects JSON DEFAULT '[]'")
-
-                # Inspect drive_connections table
-                res_drive = conn.exec_driver_sql("PRAGMA table_info(drive_connections)").fetchall()
-                drive_cols = {row[1] for row in res_drive}
-                if drive_cols:
-                    if "start_page_token" not in drive_cols:
-                        conn.exec_driver_sql("ALTER TABLE drive_connections ADD COLUMN start_page_token VARCHAR(255)")
-
-                # Inspect activity_logs table
-                res_act = conn.exec_driver_sql("PRAGMA table_info(activity_logs)").fetchall()
-                act_cols = {row[1] for row in res_act}
-                if act_cols:
-                    if "metadata_json" not in act_cols:
-                        conn.exec_driver_sql("ALTER TABLE activity_logs ADD COLUMN metadata_json JSON DEFAULT '{}'")
 
                 conn.commit()
 
@@ -82,13 +60,6 @@ def run_schema_migrations(engine: Engine):
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS owner_user_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS drive_connection_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS is_shared BOOLEAN DEFAULT FALSE")
-                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS storage_source VARCHAR(32) DEFAULT 'google_drive'")
-                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS ai_description TEXT")
-                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS ai_confidence FLOAT")
-                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS detected_objects JSONB DEFAULT '[]'::jsonb")
-
-                conn.exec_driver_sql("ALTER TABLE drive_connections ADD COLUMN IF NOT EXISTS start_page_token VARCHAR(255)")
-                conn.exec_driver_sql("ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS metadata_json JSONB DEFAULT '{}'::jsonb")
                 conn.commit()
         except Exception as e:
             logger.warning(f"Schema migration notice (harmless if fresh database): {e}")

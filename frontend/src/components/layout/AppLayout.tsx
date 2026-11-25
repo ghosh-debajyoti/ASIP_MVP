@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom'
 import { Menu, Search } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { ToastContainer } from './ToastContainer'
+import { GlobalSearchModal } from './GlobalSearchModal'
 
 export const AppLayout: React.FC = () => {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false)

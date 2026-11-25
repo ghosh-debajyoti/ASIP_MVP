@@ -1,19 +1,5 @@
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  ExternalLink,
-  Video,
-  Image,
-  MapPin,
-  Eye,
-  CheckCircle2,
-  Clock,
-  Heart,
-  HardDrive,
-  Cloud,
-  Sparkles,
-  Sliders,
-} from 'lucide-react'
 import { MediaItem } from '../../types/media'
 import { Badge } from '../ui/Badge'
 import {
@@ -134,7 +120,6 @@ export const MediaCard: React.FC<MediaCardProps> = ({
     )
   }
 
-  // Grid & Masonry View
   return (
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden hover:shadow-card hover:border-slate-300 transition-all duration-200 flex flex-col group">
       <div className="relative aspect-4/3 w-full bg-slate-100 overflow-hidden">
@@ -152,15 +137,6 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               <span>Image</span>
             </>
           )}
-
-          {/* Storage source badge */}
-          <div className="bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md flex items-center gap-1">
-            {item.storage_source === 'box' ? (
-              <><Cloud className="w-3 h-3 text-sky-400" /> Box</>
-            ) : (
-              <><HardDrive className="w-3 h-3 text-blue-400" /> Drive</>
-            )}
-          </div>
         </div>
 
         <div className="absolute top-2.5 right-2.5">
@@ -225,7 +201,6 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             </span>
             <span className="shrink-0">{item.capture_date?.substring(0, 10) || 'Unrecorded'}</span>
           </div>
-        )}
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
             <span className="text-[11px] text-slate-400 capitalize">

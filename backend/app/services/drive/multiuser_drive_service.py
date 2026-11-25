@@ -21,7 +21,6 @@ from app.core.exceptions import (
 )
 from app.models.user import User
 from app.models.drive_connection import DriveConnection
-from app.models.storage_connection import StorageConnection
 from app.models.media import Media
 from app.models.sync_log import SyncLog
 from app.models.activity_log import ActivityLog
@@ -273,46 +272,6 @@ class MultiUserDriveService:
         db.commit()
         db.refresh(conn)
 
-        # Also upsert into storage_connections table for centralized multi-storage management
-        storage_conn = (
-            db.query(StorageConnection)
-            .filter(
-                StorageConnection.user_id == user.id,
-                StorageConnection.provider == "google_drive",
-            )
-            .first()
-        )
-        if not storage_conn:
-            storage_conn = StorageConnection(
-                id=conn.id,
-                user_id=user.id,
-                provider="google_drive",
-                account_email=sim_email,
-                account_user_id=google_user_id,
-                profile_picture=profile_pic,
-                encrypted_access_token=enc_access,
-                encrypted_refresh_token=enc_refresh,
-                token_expiry=token_expiry,
-                connection_status="active",
-                scopes=settings.GOOGLE_DRIVE_SCOPES,
-                is_cws_shared=(user.role == "admin"),
-                connected_at=now,
-                last_synced_at=now,
-            )
-            db.add(storage_conn)
-        else:
-            storage_conn.account_email = sim_email
-            storage_conn.account_user_id = google_user_id
-            storage_conn.profile_picture = profile_pic
-            storage_conn.encrypted_access_token = enc_access
-            if enc_refresh:
-                storage_conn.encrypted_refresh_token = enc_refresh
-            storage_conn.token_expiry = token_expiry
-            storage_conn.connection_status = "active"
-            storage_conn.connected_at = now
-            storage_conn.last_synced_at = now
-        db.commit()
-
         # Log activity
         act = ActivityLog(
             user_id=user.id,
@@ -343,39 +302,6 @@ class MultiUserDriveService:
         )
 
     @classmethod
-    def get_or_create_storage_connection(cls, db: Session, user: User) -> StorageConnection:
-        """Retrieves or creates active StorageConnection record for this user."""
-        storage_conn = (
-            db.query(StorageConnection)
-            .filter(
-                StorageConnection.user_id == user.id,
-                StorageConnection.provider == "google_drive",
-            )
-            .first()
-        )
-        if not storage_conn:
-            drive_conn = cls.get_user_connection(db, user)
-            storage_conn = StorageConnection(
-                id=drive_conn.id if drive_conn else f"conn-{user.id}",
-                user_id=user.id,
-                provider="google_drive",
-                account_email=drive_conn.google_email if drive_conn else (user.email or f"{user.id}@gmail.com"),
-                account_user_id=drive_conn.google_user_id if drive_conn else f"g-usr-{user.id}",
-                profile_picture=drive_conn.profile_picture if drive_conn else None,
-                encrypted_access_token=drive_conn.encrypted_access_token if drive_conn else None,
-                encrypted_refresh_token=drive_conn.encrypted_refresh_token if drive_conn else None,
-                token_expiry=drive_conn.token_expiry if drive_conn else None,
-                connection_status="active" if drive_conn and drive_conn.connection_status == "active" else "active",
-                scopes=settings.GOOGLE_DRIVE_SCOPES,
-                is_cws_shared=(user.role == "admin"),
-                connected_at=utc_now(),
-            )
-            db.add(storage_conn)
-            db.commit()
-            db.refresh(storage_conn)
-        return storage_conn
-
-    @classmethod
     def disconnect_connection(cls, db: Session, user: User) -> bool:
         """
         Disconnects the user's Google account.
@@ -403,20 +329,6 @@ class MultiUserDriveService:
         conn.encrypted_access_token = None
         conn.encrypted_refresh_token = None
         db.commit()
-
-        storage_conn = (
-            db.query(StorageConnection)
-            .filter(
-                StorageConnection.user_id == user.id,
-                StorageConnection.provider == "google_drive",
-            )
-            .first()
-        )
-        if storage_conn:
-            storage_conn.connection_status = "disconnected"
-            storage_conn.encrypted_access_token = None
-            storage_conn.encrypted_refresh_token = None
-            db.commit()
 
         # Log activity
         act = ActivityLog(

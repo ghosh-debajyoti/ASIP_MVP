@@ -21,7 +21,6 @@ import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Alert } from '../components/ui/Alert'
 import { Skeleton } from '../components/ui/Skeleton'
-import { AI_CATEGORIES, AICategory } from '../types/media'
 
 export const Dashboard: React.FC = () => {
   const { isAuthenticated, isAuthLoading } = useAuth()
@@ -170,52 +169,7 @@ export const Dashboard: React.FC = () => {
       subtext: 'All suggested tags resolved',
       icon: CheckCircle2,
     },
-    'Marketing & Advertising': {
-      icon: <Megaphone className="w-4 h-4 text-amber-600" />,
-      color: 'text-amber-700',
-      border: 'border-amber-100 hover:border-amber-300',
-      bg: 'bg-amber-50/60',
-    },
-    'Personal': {
-      icon: <User className="w-4 h-4 text-indigo-600" />,
-      color: 'text-indigo-700',
-      border: 'border-indigo-100 hover:border-indigo-300',
-      bg: 'bg-indigo-50/60',
-    },
-    'Nature & Wildlife': {
-      icon: <Trees className="w-4 h-4 text-teal-600" />,
-      color: 'text-teal-700',
-      border: 'border-teal-100 hover:border-teal-300',
-      bg: 'bg-teal-50/60',
-    },
-    'Documents & Screenshots': {
-      icon: <FileText className="w-4 h-4 text-cyan-600" />,
-      color: 'text-cyan-700',
-      border: 'border-cyan-100 hover:border-cyan-300',
-      bg: 'bg-cyan-50/60',
-    },
-    'Events & Photography': {
-      icon: <Calendar className="w-4 h-4 text-purple-600" />,
-      color: 'text-purple-700',
-      border: 'border-purple-100 hover:border-purple-300',
-      bg: 'bg-purple-50/60',
-    },
-    'Creative & Design': {
-      icon: <Palette className="w-4 h-4 text-violet-600" />,
-      color: 'text-violet-700',
-      border: 'border-violet-100 hover:border-violet-300',
-      bg: 'bg-violet-50/60',
-    },
-  }
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (searchQuery.trim()) {
-      navigate(`/media?search=${encodeURIComponent(searchQuery.trim())}`)
-    } else {
-      navigate('/media')
-    }
-  }
+  ]
 
   return (
     <div className="space-y-8">
