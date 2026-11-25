@@ -1,7 +1,7 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from sqlalchemy import or_, and_, desc, asc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from app.models.media import Media
 from app.models.media_tag import MediaTag
 from app.models.activity_log import ActivityLog
@@ -14,7 +14,32 @@ from app.core.exceptions import NotFoundException, DuplicateResourceException, P
 
 class MediaService:
     @staticmethod
-    def serialize_media_item(media: Media, user: Optional[User] = None) -> Dict[str, Any]:
+    def apply_scope_filter(query, user: Optional[User]):
+        """Restricts media queries to records the user is authorized to access."""
+        if user and user.role.lower() != "admin":
+            query = query.filter(
+                or_(
+                    Media.owner_user_id == user.id,
+                    Media.is_shared == True,
+                    Media.owner_user_id.is_(None),
+                )
+            )
+        return query
+
+    @staticmethod
+    def ensure_media_access(media: Media, user: Optional[User]) -> None:
+        """Raises PermissionDeniedException if user cannot access a private Drive asset."""
+        if (
+            user
+            and user.role.lower() != "admin"
+            and not media.is_shared
+            and media.owner_user_id
+            and media.owner_user_id != user.id
+        ):
+            raise PermissionDeniedException("access this private Drive asset (restricted to owner or admin)")
+
+    @staticmethod
+    def serialize_media_item(media: Media) -> Dict[str, Any]:
         """Convert a Media ORM instance into the unified dictionary representation."""
         detailed_tags = []
         ai_suggested_tags = []
@@ -36,6 +61,7 @@ class MediaService:
                 "id": tag.id,
                 "name": tag.tag_name,
                 "source": tag.tag_source,
+                "category": tag.tag_category,
                 "confidence": tag.confidence_score,
                 "status": status_label,
                 "reviewedBy": tag.reviewed_by,
@@ -96,6 +122,13 @@ class MediaService:
             "visual_elements": detected_objects,
             "ai_confidence": round(confidence_val, 2),
             "review_status": media.review_status,
+            "ai_analysis_status": getattr(media, "ai_analysis_status", "not_analyzed") or "not_analyzed",
+            "ai_model": getattr(media, "ai_model", None),
+            "ai_processing_ms": getattr(media, "ai_processing_ms", None),
+            "ai_analyzed_at": media.ai_analyzed_at.isoformat() if getattr(media, "ai_analyzed_at", None) else None,
+            "ai_error_message": getattr(media, "ai_error_message", None),
+            "ai_categories": media.ai_categories if isinstance(getattr(media, "ai_categories", None), list) else [],
+            "ai_wildlife_metadata": getattr(media, "ai_wildlife_metadata", None),
             "usage_rights_status": media.usage_rights_status,
             "usage_license": media.usage_license,
             "credit_requirements": media.credit_requirements,
@@ -132,36 +165,10 @@ class MediaService:
         page_size: int = 20,
         user: Optional[User] = None,
     ) -> Dict[str, Any]:
-        # If search or search_mode or category is specialized, leverage AISearchService
-        if (search and search.strip()) or (search_mode and search_mode in ("visual", "nlp", "semantic")):
-            from app.services.search.ai_search_service import AISearchService
-            return AISearchService.search_images(
-                db=db,
-                query=search,
-                search_mode=search_mode or "keyword",
-                category=category,
-                storage_source=storage_source,
-                date_from=date_from,
-                date_to=date_to,
-                favourite_only=favourite_only,
-                media_type=media_type,
-                sort_by=sort_by,
-                page=page,
-                page_size=page_size,
-                user=user,
-            )
-
-        query = db.query(Media)
+        query = db.query(Media).options(selectinload(Media.tags))
 
         # Enforce multi-user isolation: personal unshared drive files are private to owner
-        if user and user.role != "admin":
-            query = query.filter(
-                or_(
-                    Media.owner_user_id == user.id,
-                    Media.is_shared == True,
-                    Media.owner_user_id.is_(None),
-                )
-            )
+        query = cls.apply_scope_filter(query, user)
 
         # Filters
         if category and category.lower() != "all":
@@ -222,11 +229,13 @@ class MediaService:
             query = query.order_by(asc(Media.file_name))
         elif sort_by == "oldest_capture":
             query = query.order_by(asc(Media.capture_date))
-        elif sort_by == "newest_capture":
-            query = query.order_by(desc(Media.capture_date))
-        elif sort_by == "highest_confidence":
-            query = query.order_by(desc(Media.ai_confidence))
-        else:
+        elif sort_by == "name_asc":
+            query = query.order_by(asc(Media.file_name))
+        elif sort_by == "name_desc":
+            query = query.order_by(desc(Media.file_name))
+        elif sort_by == "recently_updated":
+            query = query.order_by(desc(Media.updated_at))
+        else:  # recently_indexed
             query = query.order_by(desc(Media.created_at))
 
         items = query.offset((page - 1) * page_size).limit(page_size).all()
@@ -241,15 +250,12 @@ class MediaService:
 
     @classmethod
     def get_media_by_id(cls, db: Session, media_id: str, user: Optional[User] = None) -> Dict[str, Any]:
-        media = db.query(Media).filter(Media.id == media_id).first()
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
-        # Enforce multi-user data privacy isolation
-        if user and user.role != "admin" and not media.is_shared and media.owner_user_id and media.owner_user_id != user.id:
-            raise PermissionDeniedException("Access to this private Drive asset is restricted to its owner.")
-
-        return cls.serialize_media_item(media, user=user)
+        cls.ensure_media_access(media, user)
+        return cls.serialize_media_item(media)
 
     @classmethod
     def create_media(cls, db: Session, data: Dict[str, Any], user: User) -> Dict[str, Any]:
@@ -257,74 +263,71 @@ class MediaService:
         if existing:
             raise DuplicateResourceException("Media", "drive_file_id", data["drive_file_id"])
 
-        media = Media(**data)
-        db.add(media)
-        db.flush()
+        try:
+            payload = dict(data)
+            payload.setdefault("owner_user_id", user.id)
+            media = Media(**payload)
+            db.add(media)
+            db.flush()
 
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="media_created",
-            action_label="Indexed new media record",
-            entity_type="media",
-            entity_id=media.id,
-            entity_title=media.file_name,
-            details=f"Added media item {media.file_name} from Drive reference.",
-        )
-        db.add(log)
-        db.commit()
-        db.refresh(media)
+            # Log creation activity
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="media_created",
+                action_label="Indexed new media record",
+                entity_type="media",
+                entity_id=media.id,
+                entity_title=media.file_name,
+                details=f"Added media item {media.file_name} from Drive reference.",
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(media)
+        except Exception:
+            db.rollback()
+            raise
 
         return cls.serialize_media_item(media, user=user)
 
     @classmethod
     def update_media(cls, db: Session, media_id: str, updates: Dict[str, Any], user: User) -> Dict[str, Any]:
-        media = db.query(Media).filter(Media.id == media_id).first()
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
-        from app.services.media.image_management_service import ImageManagementService
+        cls.ensure_media_access(media, user)
 
-        # Handle categories update if provided
-        if "categories" in updates and updates["categories"] is not None:
-            ImageManagementService.update_categories(db, media_id, updates.pop("categories"), user)
+        try:
+            # Apply provided fields
+            changed_fields = []
+            for key, value in updates.items():
+                if value is not None and hasattr(media, key):
+                    setattr(media, key, value)
+                    changed_fields.append(key)
 
-        # Handle verified tags update if provided
-        if "verified_tags" in updates and updates["verified_tags"] is not None:
-            ImageManagementService.update_tags(db, media_id, updates.pop("verified_tags"), user)
+            media.updated_at = datetime.now(timezone.utc)
 
-        # Handle detected objects
-        if "detected_objects" in updates and updates["detected_objects"] is not None:
-            media.detected_objects = updates.pop("detected_objects")
-
-        # Handle AI description
-        if "ai_description" in updates and updates["ai_description"] is not None:
-            media.ai_description = updates.pop("ai_description")
-
-        changed_fields = []
-        for key, value in updates.items():
-            if value is not None and hasattr(media, key):
-                setattr(media, key, value)
-                changed_fields.append(key)
-
-        media.updated_at = datetime.now(timezone.utc)
-
-        log_details = f"Updated metadata fields: {', '.join(changed_fields)}." if changed_fields else "Updated media metadata."
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="media_updated",
-            action_label="Updated media metadata",
-            entity_type="media",
-            entity_id=media.id,
-            entity_title=media.file_name,
-            details=log_details,
-        )
-        db.add(log)
-        db.commit()
-        db.refresh(media)
+            # Record activity log
+            log_details = f"Updated metadata fields: {', '.join(changed_fields)}." if changed_fields else "Updated media metadata."
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="media_updated",
+                action_label="Updated media metadata",
+                entity_type="media",
+                entity_id=media.id,
+                entity_title=media.file_name,
+                details=log_details,
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(media)
+        except Exception:
+            db.rollback()
+            raise
 
         return cls.serialize_media_item(media, user=user)
 
@@ -334,22 +337,29 @@ class MediaService:
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
-        file_name = media.file_name
-        db.delete(media)
+        cls.ensure_media_access(media, user)
 
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="media_deleted",
-            action_label="Removed media from index",
-            entity_type="media",
-            entity_id=media_id,
-            entity_title=file_name,
-            details=f"Removed {file_name} from application index. Original Drive file remains untouched.",
-        )
-        db.add(log)
-        db.commit()
+        try:
+            file_name = media.file_name
+            drive_file_id = media.drive_file_id
+            db.delete(media)
+
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="media_deleted",
+                action_label="Removed media index record",
+                entity_type="media",
+                entity_id=media_id,
+                entity_title=file_name,
+                details=f"Removed index entry for Drive file {drive_file_id}. Original file in Google Drive was untouched.",
+            )
+            db.add(log)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
         return {
             "success": True,
@@ -357,13 +367,16 @@ class MediaService:
         }
 
     @classmethod
-    def get_media_tags_breakdown(cls, db: Session, media_id: str) -> Dict[str, Any]:
-        media = db.query(Media).filter(Media.id == media_id).first()
+    def get_media_tags_breakdown(cls, db: Session, media_id: str, user: Optional[User] = None) -> Dict[str, Any]:
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
         if not media:
             raise NotFoundException(resource="Media record", identifier=media_id)
 
-        ai_tags = []
-        verified_tags = []
+        cls.ensure_media_access(media, user)
+
+        ai_suggested = []
+        verified = []
+        rejected = []
 
         for tag in media.tags:
             tag_data = {

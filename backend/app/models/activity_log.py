@@ -16,7 +16,7 @@ class ActivityLog(Base):
     __tablename__ = "activity_logs"
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
-    user_id = Column(String(64), nullable=True)
+    user_id = Column(String(64), index=True, nullable=True)
     user_name = Column(String(255), nullable=False)
     user_role = Column(String(64), nullable=False)
     action = Column(String(64), index=True, nullable=False)  # event_type
@@ -30,5 +30,5 @@ class ActivityLog(Base):
 
     __table_args__ = (
         Index("ix_activity_lookup", "entity_type", "created_at"),
-        Index("ix_activity_action_time", "action", "created_at"),
+        Index("ix_activity_user_created", "user_id", "created_at"),
     )

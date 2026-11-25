@@ -1,497 +1,333 @@
-import React, { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import React, { useState, useEffect } from 'react'
+import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
+import { authService } from '../services/auth.service'
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  CardDescription,
+} from '../components/ui/Card'
+import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
+import { Alert } from '../components/ui/Alert'
+import { Skeleton } from '../components/ui/Skeleton'
 import {
   User as UserIcon,
   Mail,
   Building,
-  Shield,
+  ShieldCheck,
   Key,
-  HardDrive,
-  Cloud,
-  CheckCircle2,
-  XCircle,
   LogOut,
-  RefreshCw,
-  ExternalLink,
-  Lock,
+  Check,
+  X,
+  Clock,
 } from 'lucide-react'
-import { useAuth, KNOWN_PERSONAS } from '../context/AuthContext'
-import { useToast } from '../context/ToastContext'
-import { driveService } from '../services/drive.service'
-import { authService } from '../services/auth.service'
-import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '../components/ui/Card'
-import { Button } from '../components/ui/Button'
-import { Badge } from '../components/ui/Badge'
-import { Alert } from '../components/ui/Alert'
 
 export const Profile: React.FC = () => {
-  const { user, permissions, switchUserPersona, logout } = useAuth()
+  const {
+    firebaseUser,
+    user,
+    permissions,
+    isAuthLoading,
+    sendPasswordReset,
+    logout,
+    setAuthenticatedUser,
+  } = useAuth()
   const { showToast } = useToast()
-  const queryClient = useQueryClient()
 
-  // Password reset state
-  const [showPasswordChange, setShowPasswordChange] = useState(false)
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [isChangingPassword, setIsChangingPassword] = useState(false)
+  const [fullName, setFullName] = useState('')
+  const [title, setTitle] = useState('')
+  const [organisation, setOrganisation] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [sendingReset, setSendingReset] = useState(false)
 
-  // Google Drive connection query
-  const { data: driveConn, isLoading: driveLoading } = useQuery({
-    queryKey: ['driveConnection'],
-    queryFn: () => driveService.getConnection(),
-  })
+  useEffect(() => {
+    if (user) {
+      setFullName(user.full_name || user.name || '')
+      setTitle(user.title || '')
+      setOrganisation(user.organisation || '')
+    }
+  }, [user])
 
-  // Box connection query
-  const { data: boxConn, isLoading: boxLoading } = useQuery({
-    queryKey: ['boxConnection'],
-    queryFn: () => driveService.getBoxConnection(),
-  })
-
-  // Drive Connect / Disconnect mutations
-  const driveDisconnectMutation = useMutation({
-    mutationFn: () => driveService.disconnect(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['driveConnection'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
-      showToast({
-        type: 'info',
-        title: 'Google Drive Disconnected',
-        message: 'Your Google Drive account has been disconnected.',
-      })
-    },
-  })
-
-  const driveConnectMutation = useMutation({
-    mutationFn: (email: string) => driveService.connect(email),
-    onSuccess: data => {
-      queryClient.invalidateQueries({ queryKey: ['driveConnection'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
-      showToast({
-        type: 'success',
-        title: 'Google Drive Connected',
-        message: `Successfully connected ${data.connected_email}`,
-      })
-    },
-  })
-
-  // Box Connect / Disconnect mutations
-  const boxDisconnectMutation = useMutation({
-    mutationFn: () => driveService.disconnectBox(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['boxConnection'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
-      showToast({
-        type: 'info',
-        title: 'Box Disconnected',
-        message: 'Your Box account has been disconnected.',
-      })
-    },
-  })
-
-  const boxConnectMutation = useMutation({
-    mutationFn: (email: string) => driveService.connectBox(email),
-    onSuccess: data => {
-      queryClient.invalidateQueries({ queryKey: ['boxConnection'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
-      showToast({
-        type: 'success',
-        title: 'Box Connected',
-        message: `Successfully connected ${data.connected_email}`,
-      })
-    },
-  })
-
-  const handlePasswordChange = async (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!currentPassword || !newPassword) {
-      showToast({
-        type: 'error',
-        title: 'Validation Error',
-        message: 'Please provide both your current and new password.',
-      })
-      return
-    }
-    if (newPassword.length < 8) {
-      showToast({
-        type: 'error',
-        title: 'Weak Password',
-        message: 'New password must be at least 8 characters long.',
-      })
-      return
-    }
-    if (newPassword !== confirmPassword) {
-      showToast({
-        type: 'error',
-        title: 'Password Mismatch',
-        message: 'New password and confirmation do not match.',
-      })
-      return
-    }
-
-    setIsChangingPassword(true)
+    if (!fullName.trim()) return
+    setSavingProfile(true)
     try {
-      await authService.changePassword(currentPassword, newPassword)
+      const res = await authService.updateProfile({
+        full_name: fullName.trim(),
+        title: title.trim(),
+        organisation: organisation.trim(),
+      })
+      setAuthenticatedUser(res.user, res.permissions)
       showToast({
         type: 'success',
-        title: 'Password Updated',
-        message: 'Your password has been changed securely.',
+        title: 'Profile Updated',
+        message: 'Account details saved to backend.',
       })
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-      setShowPasswordChange(false)
     } catch (err: any) {
       showToast({
         type: 'error',
         title: 'Update Failed',
-        message: err?.message || 'Could not change password.',
+        message: err?.message || 'Could not update profile.',
       })
     } finally {
-      setIsChangingPassword(false)
+      setSavingProfile(false)
     }
   }
 
+  const handleSendPasswordReset = async () => {
+    const targetEmail = user?.email || firebaseUser?.email
+    if (!targetEmail) return
+    setSendingReset(true)
+    try {
+      await sendPasswordReset(targetEmail)
+      showToast({
+        type: 'success',
+        title: 'Password Reset Email Sent',
+        message: `Firebase sent a password reset link to ${targetEmail}.`,
+      })
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Reset Request Failed',
+        message: err?.message || 'Could not send password reset email.',
+      })
+    } finally {
+      setSendingReset(false)
+    }
+  }
+
+  if (isAuthLoading) {
+    return (
+      <div className="space-y-6 max-w-3xl">
+        <Skeleton className="h-8 w-44" />
+        <Skeleton className="h-44 rounded-2xl" />
+        <Skeleton className="h-64 rounded-2xl" />
+      </div>
+    )
+  }
+
+  if (!user) {
+    return (
+      <div className="max-w-lg py-6">
+        <Alert variant="warning" title="Profile Unavailable">
+          Your workspace account profile could not be loaded from the backend. Please sign out and sign in again.
+        </Alert>
+      </div>
+    )
+  }
+
+  const displayName = user.full_name || user.name
+  const initials =
+    user.avatarInitials ||
+    displayName
+      .split(' ')
+      .map(p => p[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase()
+
+  const permissionItems = [
+    { label: 'Edit Media Metadata', allowed: permissions.canEditMetadata },
+    { label: 'Approve / Reject AI Tags', allowed: permissions.canReviewTags },
+    { label: 'Manage Workspace Settings', allowed: permissions.canManageSettings },
+    { label: 'Manage Users & Roles', allowed: Boolean(permissions.canManageUsers) },
+  ]
+
+  const isGoogleProvider = firebaseUser?.providerData?.some(p => p.providerId === 'google.com')
+
   return (
-    <div className="space-y-8 max-w-5xl mx-auto">
-      {/* Page Title */}
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-          <UserIcon className="w-6 h-6 text-indigo-600" />
-          <span>User Profile & Account</span>
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Manage your personal credentials, organizational access, and connected cloud storage accounts.
-        </p>
+    <div className="space-y-6 max-w-3xl">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Profile</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Verified Firebase identity synchronized with your CWS SMART ARCHIVE workspace role.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => logout()}
+          leftIcon={<LogOut className="w-3.5 h-3.5" />}
+        >
+          Sign Out
+        </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Left Column: Profile Card */}
-        <div className="md:col-span-1 space-y-6">
-          <Card className="border border-slate-200 shadow-sm bg-white overflow-hidden">
-            <div className="bg-gradient-to-br from-indigo-900 via-slate-900 to-indigo-950 p-6 text-white text-center">
-              <div className="w-20 h-20 rounded-full bg-indigo-500/30 border-2 border-indigo-400/50 flex items-center justify-center text-white text-2xl font-bold mx-auto mb-3 shadow-inner">
-                {user.avatarInitials || 'DG'}
-              </div>
-              <h2 className="text-lg font-bold tracking-tight">{user.name}</h2>
-              <p className="text-xs text-indigo-200 mt-0.5 truncate">{user.email}</p>
-              <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span className="capitalize">{user.role}</span>
+      {/* Account Summary Card */}
+      <Card>
+        <CardContent className="pt-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              {user.profile_image ? (
+                <img
+                  src={user.profile_image}
+                  alt={displayName}
+                  className="w-16 h-16 rounded-2xl object-cover border border-slate-200 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bg-cws-navy text-white font-bold text-xl flex items-center justify-center shrink-0">
+                  {initials}
+                </div>
+              )}
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-bold text-slate-900">{displayName}</h2>
+                  <Badge variant="info" size="sm">
+                    {user.role.toUpperCase()}
+                  </Badge>
+                  <Badge variant={user.email_verified ? 'success' : 'warning'} size="sm">
+                    {user.email_verified ? 'Email Verified' : 'Unverified'}
+                  </Badge>
+                </div>
+                <div className="text-xs text-slate-600 flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{user.email}</span>
+                </div>
+                <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Building className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{user.organisation || 'Organisation not specified'}</span>
+                  {user.title && <span>• {user.title}</span>}
+                </div>
               </div>
             </div>
 
-            <CardContent className="p-5 space-y-4 text-xs text-slate-600">
-              <div className="flex items-center gap-2.5 text-slate-700">
-                <Building className="w-4 h-4 text-slate-400 shrink-0" />
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-semibold">Organisation</div>
-                  <div className="font-medium text-slate-800">{user.organisation || 'Centre for Wildlife Studies (CWS)'}</div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 text-slate-700">
-                <Mail className="w-4 h-4 text-slate-400 shrink-0" />
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-semibold">Email</div>
-                  <div className="font-medium text-slate-800">{user.email}</div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 text-slate-700">
-                <Shield className="w-4 h-4 text-slate-400 shrink-0" />
-                <div>
-                  <div className="text-[10px] text-slate-400 uppercase font-semibold">Account Type</div>
-                  <div className="font-medium text-slate-800">
-                    {user.role === 'admin' ? 'Administrator' : 'Standard User'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setShowPasswordChange(!showPasswordChange)}
-                  className="w-full justify-center text-xs"
-                  leftIcon={<Lock className="w-3.5 h-3.5" />}
-                >
-                  {showPasswordChange ? 'Cancel Password Change' : 'Change Password'}
-                </Button>
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    logout()
-                    showToast({
-                      type: 'info',
-                      title: 'Signed Out',
-                      message: 'You have been signed out of your session.',
-                    })
-                  }}
-                  className="w-full justify-center text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
-                  leftIcon={<LogOut className="w-3.5 h-3.5" />}
-                >
-                  Sign Out
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Switch User Persona Helper (for testing roles) */}
-          <Card className="border border-slate-200 shadow-sm bg-white">
-            <CardHeader className="p-4 pb-2">
-              <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Switch Test Persona
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-4 pt-1 space-y-1.5">
-              {KNOWN_PERSONAS.map(p => (
-                <button
-                  key={p.id}
-                  onClick={() => {
-                    switchUserPersona(p)
-                    showToast({
-                      type: 'info',
-                      title: 'Persona Changed',
-                      message: `Switched active session to ${p.name} (${p.role.toUpperCase()})`,
-                    })
-                  }}
-                  className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between transition-colors ${
-                    user.id === p.id
-                      ? 'bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200'
-                      : 'text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="truncate">
-                    <span className="font-medium">{p.name}</span>
-                    <span className="block text-[10px] text-slate-400">{p.email}</span>
-                  </div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 ml-2 shrink-0">{p.role}</span>
-                </button>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Right Columns: Password Form & Connected Cloud Storage */}
-        <div className="md:col-span-2 space-y-6">
-          {/* Password Change Dialog */}
-          {showPasswordChange && (
-            <Card className="border border-indigo-200 shadow-sm bg-white">
-              <CardHeader className="p-5 pb-3">
-                <CardTitle className="text-base text-slate-900 flex items-center gap-2">
-                  <Key className="w-4 h-4 text-indigo-600" />
-                  <span>Update Password</span>
-                </CardTitle>
-                <CardDescription className="text-xs text-slate-500">
-                  Enter your current password and choose a new secure password.
-                </CardDescription>
-              </CardHeader>
-              <form onSubmit={handlePasswordChange}>
-                <CardContent className="p-5 pt-0 space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Current Password</label>
-                    <input
-                      type="password"
-                      value={currentPassword}
-                      onChange={e => setCurrentPassword(e.target.value)}
-                      placeholder="••••••••••••"
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
-                    <input
-                      type="password"
-                      value={newPassword}
-                      onChange={e => setNewPassword(e.target.value)}
-                      placeholder="At least 8 characters"
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password</label>
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={e => setConfirmPassword(e.target.value)}
-                      placeholder="Repeat new password"
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </CardContent>
-                <CardFooter className="p-5 pt-0 flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setShowPasswordChange(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={isChangingPassword}
-                  >
-                    {isChangingPassword ? 'Updating...' : 'Save Password'}
-                  </Button>
-                </CardFooter>
-              </form>
-            </Card>
-          )}
-
-          {/* Connected Storage Accounts Section */}
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-900 tracking-tight">Connected Cloud Storage</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                CWS SMART ARCHIVE operates as an intelligent read-only metadata layer over your connected cloud accounts. Original files are never modified or moved.
-              </p>
-            </div>
-
-            {/* Google Drive Connection Card */}
-            <Card className="border border-slate-200 shadow-sm bg-white overflow-hidden">
-              <CardContent className="p-5">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 shrink-0">
-                      <HardDrive className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-slate-900">Google Drive</h4>
-                        {driveConn?.connected ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            Connected
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                            <XCircle className="w-3 h-3 text-slate-400" />
-                            Disconnected
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {driveConn?.connected
-                          ? `Account: ${driveConn.connected_email || user.email}`
-                          : 'Connect your personal or institutional Google account to index wildlife assets.'}
-                      </p>
-                      {driveConn?.connected && (
-                        <div className="flex items-center gap-4 text-[11px] text-slate-400 mt-2">
-                          <span>Connected on: {driveConn.connected_at ? new Date(driveConn.connected_at).toLocaleDateString() : 'Active'}</span>
-                          <span>•</span>
-                          <span>Last Sync: {driveConn.last_sync ? new Date(driveConn.last_sync).toLocaleDateString() : 'Pending sync'}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="shrink-0">
-                    {driveConn?.connected ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={driveDisconnectMutation.isPending}
-                        onClick={() => driveDisconnectMutation.mutate()}
-                        className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
-                      >
-                        {driveDisconnectMutation.isPending ? 'Disconnecting...' : 'Disconnect'}
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={driveConnectMutation.isPending}
-                        onClick={() => driveConnectMutation.mutate(user.email)}
-                        className="text-xs bg-blue-600 hover:bg-blue-700"
-                        leftIcon={<HardDrive className="w-3.5 h-3.5" />}
-                      >
-                        {driveConnectMutation.isPending ? 'Connecting...' : 'Connect Google Drive'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Box Connection Card */}
-            <Card className="border border-slate-200 shadow-sm bg-white overflow-hidden">
-              <CardContent className="p-5">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3.5">
-                    <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 shrink-0">
-                      <Cloud className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-slate-900">Box Cloud Storage</h4>
-                        {boxConn?.connected ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                            Connected
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                            <XCircle className="w-3 h-3 text-slate-400" />
-                            Disconnected
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {boxConn?.connected
-                          ? `Account: ${boxConn.connected_email || user.email}`
-                          : 'Connect your Box corporate or personal account for intelligent metadata classification.'}
-                      </p>
-                      {boxConn?.connected && (
-                        <div className="flex items-center gap-4 text-[11px] text-slate-400 mt-2">
-                          <span>Connected on: {boxConn.connected_at ? new Date(boxConn.connected_at).toLocaleDateString() : 'Active'}</span>
-                          <span>•</span>
-                          <span>Last Sync: {boxConn.last_sync ? new Date(boxConn.last_sync).toLocaleDateString() : 'Pending sync'}</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="shrink-0">
-                    {boxConn?.connected ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={boxDisconnectMutation.isPending}
-                        onClick={() => boxDisconnectMutation.mutate()}
-                        className="text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200"
-                      >
-                        {boxDisconnectMutation.isPending ? 'Disconnecting...' : 'Disconnect'}
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={boxConnectMutation.isPending}
-                        onClick={() => boxConnectMutation.mutate(user.email)}
-                        className="text-xs bg-sky-600 hover:bg-sky-700"
-                        leftIcon={<Cloud className="w-3.5 h-3.5" />}
-                      >
-                        {boxConnectMutation.isPending ? 'Connecting...' : 'Connect Box'}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+            <Badge variant={user.is_active ? 'success' : 'neutral'} size="md">
+              <ShieldCheck className="w-3.5 h-3.5 mr-1 inline" />
+              {user.is_active ? 'Active Account' : 'Inactive'}
+            </Badge>
           </div>
 
-          {/* Institutional Compliance Notice */}
-          <Alert variant="info" className="text-xs">
-            <strong>Centre for Wildlife Studies Data Governance:</strong> All access tokens are securely managed according to organizational security policy. Only authorized personnel may inspect or modify metadata classifications.
-          </Alert>
-        </div>
-      </div>
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-500">
+            <div>
+              <span className="text-slate-400">Firebase UID: </span>
+              <code className="font-mono text-[11px] text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
+                {user.firebase_uid || firebaseUser?.uid || '—'}
+              </code>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-slate-400" />
+              <span>
+                Last sign-in:{' '}
+                {user.last_login
+                  ? new Date(user.last_login).toLocaleString()
+                  : 'Current session'}
+              </span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Resolved Role Permissions */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Assigned Role Permissions</CardTitle>
+          <CardDescription>Enforced by FastAPI RBAC from PostgreSQL.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            {permissionItems.map(p => (
+              <div
+                key={p.label}
+                className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100"
+              >
+                <span className="font-medium text-slate-700">{p.label}</span>
+                {p.allowed ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                    <Check className="w-3.5 h-3.5" /> Allowed
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-slate-400">
+                    <X className="w-3.5 h-3.5" /> Restricted
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Edit Account Profile */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <UserIcon className="w-4 h-4 text-slate-500" />
+            <CardTitle>Edit Workspace Details</CardTitle>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSaveProfile} className="space-y-4 text-xs max-w-lg">
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Full Name</label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={e => setFullName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Title / Role Label</label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={e => setTitle(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Organisation</label>
+                <input
+                  type="text"
+                  value={organisation}
+                  onChange={e => setOrganisation(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+                />
+              </div>
+            </div>
+            <Button type="submit" variant="primary" size="sm" isLoading={savingProfile}>
+              Save Profile Changes
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Authentication & Password Reset (managed by Firebase) */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Key className="w-4 h-4 text-slate-500" />
+            <CardTitle>Authentication Security</CardTitle>
+          </div>
+          <CardDescription>
+            Credentials and password resets are managed securely by Firebase Authentication.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <p className="text-slate-600">
+            {isGoogleProvider
+              ? 'You signed in via Google Sign-In. Manage your Google password directly in your Google Account settings.'
+              : 'Request a Firebase password reset email if you need to update your sign-in password.'}
+          </p>
+          {!isGoogleProvider && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              isLoading={sendingReset}
+              onClick={handleSendPasswordReset}
+            >
+              Send Password Reset Email
+            </Button>
+          )}
+        </CardContent>
+      </Card>
     </div>
   )
 }

@@ -24,6 +24,6 @@ class SyncLog(Base):
     files_skipped = Column(Integer, nullable=False, default=0)
     error_count = Column(Integer, nullable=False, default=0)
     error_details = Column(Text, nullable=True)
-    started_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    started_at = Column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     triggered_by = Column(String(255), nullable=True)

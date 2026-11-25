@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { mediaService } from '../services/media.service'
+import { aiReviewService } from '../services/ai-review.service'
 import {
   ChevronLeft,
   ExternalLink,
@@ -12,13 +13,15 @@ import {
   Clock,
   MapPin,
   Calendar,
-  User,
+  User as UserIcon,
   Layers,
-  FileText,
   Lock,
-  Tag,
   AlertTriangle,
   Video,
+  Check,
+  X,
+  Plus,
+  ImageOff,
 } from 'lucide-react'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -35,15 +38,18 @@ export const MediaDetails: React.FC = () => {
   const { showToast } = useToast()
   const queryClient = useQueryClient()
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
+  const [manualTagInput, setManualTagInput] = useState('')
+  const [addingManualTag, setAddingManualTag] = useState(false)
+  const [imgError, setImgError] = useState(false)
 
-  const { data: media, isLoading, isError } = useQuery({
+  const { data: media, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['mediaItem', id],
     queryFn: () => mediaService.getMediaById(id!),
     enabled: Boolean(id),
   })
 
   const aiTaggingMutation = useMutation({
-    mutationFn: () => mediaService.triggerAITagging(id!),
+    mutationFn: () => mediaService.triggerAITagging(id!, true),
     onSuccess: updated => {
       queryClient.setQueryData(['mediaItem', id], updated)
       queryClient.invalidateQueries({ queryKey: ['media'] })
@@ -51,17 +57,58 @@ export const MediaDetails: React.FC = () => {
       showToast({
         type: 'success',
         title: 'AI Analysis Complete',
-        message: 'Google Cloud Vision labels generated. Awaiting human verification.',
+        message: 'Structured AI suggestions generated for review.',
       })
     },
     onError: err => {
       showToast({
         type: 'error',
-        title: 'AI Tagging Failed',
-        message: err instanceof Error ? err.message : 'Analysis service unreachable',
+        title: 'AI Analysis Failed',
+        message: err instanceof Error ? err.message : 'Unable to run AI vision analysis',
       })
     },
   })
+
+  const handleTagAction = async (action: () => Promise<any>, successTitle: string) => {
+    try {
+      const updated = await action()
+      queryClient.setQueryData(['mediaItem', id], updated)
+      queryClient.invalidateQueries({ queryKey: ['media'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
+      showToast({ type: 'success', title: successTitle })
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Review Action Failed',
+        message: err?.message || 'Permission or network error',
+      })
+    }
+  }
+
+  const handleAddManualTag = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!manualTagInput.trim() || !id) return
+    setAddingManualTag(true)
+    try {
+      const updated = await aiReviewService.addManualTag(
+        id,
+        manualTagInput.trim(),
+        user?.full_name || user?.name
+      )
+      queryClient.setQueryData(['mediaItem', id], updated)
+      queryClient.invalidateQueries({ queryKey: ['media'] })
+      setManualTagInput('')
+      showToast({ type: 'success', title: 'Manual Tag Added' })
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Failed to Add Tag',
+        message: err?.message || 'Unable to save manual tag',
+      })
+    } finally {
+      setAddingManualTag(false)
+    }
+  }
 
   if (isLoading) {
     return (
@@ -77,27 +124,35 @@ export const MediaDetails: React.FC = () => {
 
   if (isError || !media) {
     return (
-      <div className="bg-white rounded-xl border border-cws-border p-12 text-center space-y-4">
-        <h3 className="text-base font-semibold text-cws-navy">Media record not found</h3>
-        <p className="text-xs text-cws-text-secondary">
-          The requested media item does not exist or has been unindexed.
+      <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-4">
+        <h3 className="text-base font-semibold text-slate-900">Unable to load media record</h3>
+        <p className="text-xs text-slate-500">
+          {(error as Error)?.message || 'The requested media item does not exist or access is restricted.'}
         </p>
-        <Button variant="outline" size="sm" onClick={() => navigate('/media')}>
-          Return to Media Library
-        </Button>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            Retry
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => navigate('/media')}>
+            Back to Media Library
+          </Button>
+        </div>
       </div>
     )
   }
 
   const isVideo = media.media_type === 'video'
+  const pendingTags = media.detailed_tags?.filter(t => t.status === 'suggested') || []
+  const verifiedTags = media.detailed_tags?.filter(t => t.status === 'approved') || []
+  const wildlife = media.ai_wildlife_metadata?.wildlife_metadata
+  const quality = media.ai_wildlife_metadata?.image_quality
 
   return (
     <div className="space-y-6">
-      {/* Breadcrumb & Navigation */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <Link
           to="/media"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-cws-navy hover:text-cws-green transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
         >
           <ChevronLeft className="w-4 h-4" />
           <span>Back to Media Library</span>
@@ -115,70 +170,74 @@ export const MediaDetails: React.FC = () => {
             </Button>
           )}
 
-          <a
-            href={media.drive_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cws-navy text-white text-xs font-semibold hover:bg-cws-navy-700 transition-colors shadow-subtle"
-          >
-            <span>Open in Google Drive</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          {media.drive_url && (
+            <a
+              href={media.drive_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors"
+            >
+              <span>Open Source Link</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
         </div>
       </div>
 
-      {/* Main Two-Column Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column (2 cols): Media Preview & File Details */}
+        {/* Left Column */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Large Preview */}
-          <div className="bg-white rounded-2xl border border-cws-border overflow-hidden shadow-card">
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-subtle">
             <div className="relative aspect-16/10 bg-slate-950 flex items-center justify-center">
-              <img
-                src={media.preview_url || media.thumbnail_url}
-                alt={media.file_name}
-                className="max-h-full max-w-full object-contain"
-              />
+              {!imgError && (media.preview_url || media.thumbnail_url) ? (
+                <img
+                  src={media.preview_url || media.thumbnail_url}
+                  alt={media.file_name}
+                  onError={() => setImgError(true)}
+                  className="max-h-full max-w-full object-contain"
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-2 text-slate-400">
+                  <ImageOff className="w-8 h-8" />
+                  <span className="text-xs">Image preview unavailable</span>
+                </div>
+              )}
               {isVideo && (
-                <div className="absolute inset-0 bg-cws-navy-950/40 flex items-center justify-center">
-                  <div className="w-16 h-16 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-white border border-white/30 shadow-elevated">
-                    <Video className="w-8 h-8 text-cws-yellow" />
-                  </div>
+                <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-xs font-medium flex items-center gap-1.5">
+                  <Video className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Video</span>
                 </div>
               )}
             </div>
 
-            <div className="p-5 flex items-center justify-between bg-slate-50 border-t border-cws-borderSubtle">
-              <div className="truncate">
-                <h2 className="text-base font-bold text-cws-navy truncate">{media.file_name}</h2>
-                <p className="text-xs text-cws-text-secondary mt-0.5">
-                  Drive ID: <span className="font-mono text-slate-500">{media.drive_file_id}</span> •{' '}
-                  MIME: {media.mime_type}
+            <div className="p-5 flex items-center justify-between gap-4 bg-slate-50/70 border-t border-slate-100">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 truncate">{media.file_name}</h2>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {media.mime_type}
+                  {media.file_size_bytes ? ` • ${(media.file_size_bytes / 1024 / 1024).toFixed(2)} MB` : ''}
                 </p>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {media.review_status === 'verified' ? (
-                  <Badge variant="success" size="md" icon={<CheckCircle2 className="w-3.5 h-3.5" />}>
-                    Verified
-                  </Badge>
-                ) : (
-                  <Badge variant="warning" size="md" icon={<Clock className="w-3.5 h-3.5" />}>
-                    Review Pending
-                  </Badge>
-                )}
-              </div>
+              {media.review_status === 'verified' ? (
+                <Badge variant="success" size="md" icon={<CheckCircle2 className="w-3.5 h-3.5" />}>
+                  Verified
+                </Badge>
+              ) : (
+                <Badge variant="warning" size="md" icon={<Clock className="w-3.5 h-3.5" />}>
+                  Pending Review
+                </Badge>
+              )}
             </div>
           </div>
 
-          {/* Descriptive Metadata Card */}
+          {/* Descriptive Metadata */}
           <Card>
             <CardHeader className="flex items-center justify-between">
               <CardTitle>Descriptive Metadata</CardTitle>
               {permissions.canEditMetadata && (
                 <button
                   onClick={() => setIsEditModalOpen(true)}
-                  className="text-xs text-cws-green hover:underline font-semibold"
+                  className="text-xs text-cws-navy hover:underline font-semibold"
                 >
                   Edit Fields
                 </button>
@@ -187,146 +246,292 @@ export const MediaDetails: React.FC = () => {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <span className="text-xs text-cws-text-muted font-medium">Common Species</span>
-                  <p className="text-sm font-semibold text-cws-navy">
+                  <span className="text-xs text-slate-400 font-medium">Common Species</span>
+                  <p className="text-sm font-semibold text-slate-900">
                     {media.species_common || 'Not specified'}
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-cws-text-muted font-medium">Scientific Name</span>
-                  <p className="text-sm font-semibold text-cws-navy italic">
-                    {media.species_scientific || 'Not confirmed'}
+                  <span className="text-xs text-slate-400 font-medium">Scientific Name</span>
+                  <p className="text-sm font-semibold text-slate-900 italic">
+                    {media.species_scientific || 'Not specified'}
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-cws-text-muted font-medium">Capture Location</span>
-                  <p className="text-sm font-semibold text-cws-navy flex items-center gap-1.5">
+                  <span className="text-xs text-slate-400 font-medium">Location</span>
+                  <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                     <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>{media.location || 'Location unrecorded'}</span>
+                    <span>{media.location || 'Not specified'}</span>
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-cws-text-muted font-medium">Capture Date</span>
-                  <p className="text-sm font-semibold text-cws-navy flex items-center gap-1.5">
+                  <span className="text-xs text-slate-400 font-medium">Capture Date</span>
+                  <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                     <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>{media.capture_date || 'Date not recorded'}</span>
+                    <span>{media.capture_date || 'Not recorded'}</span>
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-cws-text-muted font-medium">Photographer / Contributor</span>
-                  <p className="text-sm font-semibold text-cws-navy flex items-center gap-1.5">
-                    <User className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>{media.photographer || 'CWS Field Team'}</span>
+                  <span className="text-xs text-slate-400 font-medium">Contributor</span>
+                  <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                    <UserIcon className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span>{media.photographer || 'Not specified'}</span>
                   </p>
                 </div>
                 <div>
-                  <span className="text-xs text-cws-text-muted font-medium">Programme / Study</span>
-                  <p className="text-sm font-semibold text-cws-navy flex items-center gap-1.5">
+                  <span className="text-xs text-slate-400 font-medium">Programme</span>
+                  <p className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                     <Layers className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>{media.programme || 'General Media Archive'}</span>
+                    <span>{media.programme || 'Not specified'}</span>
                   </p>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-cws-borderSubtle">
-                <span className="text-xs text-cws-text-muted font-medium">Description</span>
-                <p className="text-sm text-cws-text-secondary mt-1 leading-relaxed">
-                  {media.description}
-                </p>
-              </div>
+              {(media.ai_wildlife_metadata?.description || media.description) && (
+                <div className="pt-3 border-t border-slate-100">
+                  <span className="text-xs text-slate-400 font-medium">Description</span>
+                  <p className="text-sm text-slate-700 mt-1 leading-relaxed">
+                    {media.ai_wildlife_metadata?.description || media.description}
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
-              {media.keywords.length > 0 && (
-                <div className="pt-3 border-t border-cws-borderSubtle">
-                  <span className="text-xs text-cws-text-muted font-medium">Indexed Keywords</span>
-                  <div className="flex flex-wrap gap-1.5 mt-1.5">
-                    {media.keywords.map((kw, i) => (
-                      <span
-                        key={i}
-                        className="text-xs px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium"
+          {/* AI Tag Review & Verification */}
+          <Card>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-cws-navy" />
+                <CardTitle>AI Tags & Verification</CardTitle>
+              </div>
+              {permissions.canReviewTags && pendingTags.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      handleTagAction(
+                        () => aiReviewService.approveAllForMedia(media.id, user?.full_name),
+                        'Approved All Pending Tags'
+                      )
+                    }
+                  >
+                    Approve All ({pendingTags.length})
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      handleTagAction(
+                        () => aiReviewService.rejectAllForMedia(media.id, user?.full_name),
+                        'Rejected All Pending Tags'
+                      )
+                    }
+                  >
+                    Reject All
+                  </Button>
+                </div>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {pendingTags.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    Pending AI Suggestions
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {pendingTags.map(tag => (
+                      <div
+                        key={tag.id}
+                        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900"
                       >
-                        {kw}
-                      </span>
+                        <span className="font-medium">{tag.name}</span>
+                        {tag.confidence !== undefined && tag.confidence !== null && (
+                          <span className="text-[11px] text-amber-700 font-semibold">
+                            {Math.round(tag.confidence * 100)}%
+                          </span>
+                        )}
+                        {permissions.canReviewTags && (
+                          <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-amber-200">
+                            <button
+                              onClick={() =>
+                                handleTagAction(
+                                  () => aiReviewService.approveTag(media.id, tag.id, user?.full_name),
+                                  `Approved "${tag.name}"`
+                                )
+                              }
+                              className="p-0.5 rounded hover:bg-emerald-100 text-emerald-700"
+                              title="Approve tag"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                handleTagAction(
+                                  () => aiReviewService.rejectTag(media.id, tag.id, user?.full_name),
+                                  `Rejected "${tag.name}"`
+                                )
+                              }
+                              className="p-0.5 rounded hover:bg-rose-100 text-rose-700"
+                              title="Reject tag"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>
+              ) : (
+                <p className="text-xs text-slate-400">No pending AI tag suggestions for this record.</p>
+              )}
+
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Verified Tags ({verifiedTags.length})</span>
+                </div>
+                {verifiedTags.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic">No verified tags yet.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {verifiedTags.map(tag => (
+                      <Badge key={tag.id} variant="success" size="sm">
+                        {tag.name}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {(permissions.canEditMetadata || permissions.canReviewTags) && (
+                <form
+                  onSubmit={handleAddManualTag}
+                  className="flex items-center gap-2 pt-3 border-t border-slate-100"
+                >
+                  <input
+                    type="text"
+                    value={manualTagInput}
+                    onChange={e => setManualTagInput(e.target.value)}
+                    placeholder="Add verified manual tag or category..."
+                    className="flex-1 text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-cws-navy/20"
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    isLoading={addingManualTag}
+                    leftIcon={<Plus className="w-3.5 h-3.5" />}
+                  >
+                    Add Tag
+                  </Button>
+                </form>
               )}
             </CardContent>
           </Card>
         </div>
 
-        {/* Right Column (1 col): AI vs Verified Tags & Usage Rights */}
+        {/* Right Column */}
         <div className="space-y-6">
-          {/* Verified Tags Section */}
+          {/* Structured AI Categories & Model Tracking */}
           <Card>
             <CardHeader className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <CardTitle>Verified Tags</CardTitle>
-              </div>
-              <Badge variant="success" size="sm">
-                Searchable
+              <CardTitle>AI Classification</CardTitle>
+              <Badge
+                variant={
+                  media.ai_analysis_status === 'completed'
+                    ? 'success'
+                    : media.ai_analysis_status === 'failed'
+                    ? 'danger'
+                    : media.ai_analysis_status === 'uncertain'
+                    ? 'warning'
+                    : 'neutral'
+                }
+                size="sm"
+              >
+                {media.ai_analysis_status.replace('_', ' ')}
               </Badge>
             </CardHeader>
-            <CardContent className="space-y-3">
-              <p className="text-xs text-cws-text-secondary leading-relaxed">
-                Human-verified labels actively used by the search index.
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {media.verified_tags.length === 0 ? (
-                  <span className="text-xs text-slate-400 italic">No verified tags yet.</span>
+            <CardContent className="space-y-4">
+              {media.ai_wildlife_metadata?.uncertain && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Uncertain classification:</strong>{' '}
+                    {media.ai_wildlife_metadata.uncertainty_reason ||
+                      'Insufficient visual detail for confident identification.'}
+                  </span>
+                </div>
+              )}
+
+              {media.ai_error_message && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                  {media.ai_error_message}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <span className="text-xs text-slate-400 font-medium">Categories & Confidence</span>
+                {media.ai_categories?.length > 0 ? (
+                  <div className="space-y-2">
+                    {media.ai_categories.map(cat => (
+                      <div key={cat.name} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-800">{cat.name}</span>
+                          <span className="text-slate-500 font-semibold">
+                            {Math.round(cat.confidence * 100)}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full bg-cws-navy rounded-full"
+                            style={{ width: `${Math.round(cat.confidence * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 ) : (
-                  media.verified_tags.map((tag, idx) => (
-                    <span
-                      key={idx}
-                      className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium"
-                    >
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      <span>{tag}</span>
-                    </span>
-                  ))
+                  <p className="text-xs text-slate-400 italic">No AI categories recorded yet.</p>
                 )}
               </div>
 
-              {permissions.canReviewTags && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => navigate('/ai-review')}
-                  className="w-full mt-2"
-                >
-                  Manage & Review Tags
-                </Button>
+              {(wildlife?.behaviour || wildlife?.habitat || quality?.quality) && (
+                <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
+                  {wildlife?.behaviour && (
+                    <div>
+                      <span className="text-slate-400">Behaviour: </span>
+                      <span className="text-slate-800 font-medium">{wildlife.behaviour}</span>
+                    </div>
+                  )}
+                  {wildlife?.habitat && (
+                    <div>
+                      <span className="text-slate-400">Habitat: </span>
+                      <span className="text-slate-800 font-medium">{wildlife.habitat}</span>
+                    </div>
+                  )}
+                  {quality?.quality && (
+                    <div>
+                      <span className="text-slate-400">Image Quality: </span>
+                      <span className="text-slate-800 font-medium capitalize">
+                        {quality.quality}
+                        {quality.clarity_score ? ` (${Math.round(quality.clarity_score * 100)}% clarity)` : ''}
+                      </span>
+                    </div>
+                  )}
+                </div>
               )}
-            </CardContent>
-          </Card>
 
-          {/* AI Suggested Tags Section */}
-          <Card>
-            <CardHeader className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cws-yellow-dark" />
-                <CardTitle>AI Label Suggestions</CardTitle>
-              </div>
-              <Badge variant="warning" size="sm">
-                Unverified
-              </Badge>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <p className="text-xs text-cws-text-secondary leading-relaxed">
-                Labels suggested by automated image analysis. Must be reviewed by authorized staff
-                before inclusion in verified search.
-              </p>
-
-              <div className="flex flex-wrap gap-2">
-                {media.ai_suggested_tags.map((tag, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-amber-50/70 border border-amber-200 text-amber-900 font-medium"
-                  >
-                    <span>{tag}</span>
-                  </span>
-                ))}
-              </div>
+              {media.ai_model && (
+                <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-400">
+                  Model: <span className="font-mono text-slate-600">{media.ai_model}</span>
+                  {media.ai_processing_ms !== null && media.ai_processing_ms !== undefined
+                    ? ` • ${media.ai_processing_ms} ms`
+                    : ''}
+                </div>
+              )}
 
               {permissions.canEditMetadata && (
                 <Button
@@ -334,61 +539,48 @@ export const MediaDetails: React.FC = () => {
                   size="sm"
                   isLoading={aiTaggingMutation.isPending}
                   onClick={() => aiTaggingMutation.mutate()}
-                  className="w-full mt-2"
-                  leftIcon={<Sparkles className="w-3.5 h-3.5 text-cws-yellow-dark" />}
+                  className="w-full"
+                  leftIcon={<Sparkles className="w-3.5 h-3.5 text-cws-navy" />}
                 >
-                  Re-analyze Image with AI Vision
+                  Run AI Image Analysis
                 </Button>
               )}
             </CardContent>
           </Card>
 
-          {/* Usage Rights & Permissions */}
+          {/* Usage Rights */}
           <Card>
             <CardHeader>
               <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-cws-navy" />
-                <CardTitle>Usage Rights & Clearance</CardTitle>
+                <Lock className="w-4 h-4 text-slate-600" />
+                <CardTitle>Usage Rights</CardTitle>
               </div>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
               <div>
-                <span className="text-cws-text-muted font-medium">Status</span>
-                <div className="mt-1">
-                  {media.usage_rights_status === 'known' ? (
-                    <Badge variant="success" size="sm">
-                      Known Rights
-                    </Badge>
-                  ) : media.usage_rights_status === 'restricted' ? (
-                    <Badge variant="danger" size="sm">
-                      Restricted Access
-                    </Badge>
-                  ) : (
-                    <Badge variant="warning" size="sm">
-                      Unknown / Unconfirmed
-                    </Badge>
-                  )}
-                </div>
+                <Badge
+                  variant={
+                    media.usage_rights_status === 'known'
+                      ? 'success'
+                      : media.usage_rights_status === 'restricted'
+                      ? 'danger'
+                      : 'warning'
+                  }
+                  size="sm"
+                >
+                  {media.usage_rights_status}
+                </Badge>
               </div>
-
               <div>
-                <span className="text-cws-text-muted font-medium">License</span>
-                <p className="font-semibold text-cws-navy mt-0.5">
-                  {media.usage_license || 'No license specified'}
+                <span className="text-slate-400">License</span>
+                <p className="font-medium text-slate-800 mt-0.5">
+                  {media.usage_license || 'Not specified'}
                 </p>
               </div>
-
-              <div>
-                <span className="text-cws-text-muted font-medium">Attribution Requirement</span>
-                <p className="text-cws-text-secondary mt-0.5">
-                  {media.credit_requirements || 'Standard CWS attribution required.'}
-                </p>
-              </div>
-
-              {media.consent_status && (
+              {media.credit_requirements && (
                 <div>
-                  <span className="text-cws-text-muted font-medium">Consent Clearance</span>
-                  <p className="text-cws-text-secondary mt-0.5">{media.consent_status}</p>
+                  <span className="text-slate-400">Attribution</span>
+                  <p className="text-slate-600 mt-0.5">{media.credit_requirements}</p>
                 </div>
               )}
             </CardContent>
@@ -396,13 +588,15 @@ export const MediaDetails: React.FC = () => {
         </div>
       </div>
 
-      {/* Edit Modal */}
       {isEditModalOpen && (
         <MediaEditModal
           media={media}
           isOpen={isEditModalOpen}
           onClose={() => setIsEditModalOpen(false)}
-          onSuccess={updated => queryClient.setQueryData(['mediaItem', id], updated)}
+          onSuccess={updated => {
+            queryClient.setQueryData(['mediaItem', id], updated)
+            queryClient.invalidateQueries({ queryKey: ['media'] })
+          }}
         />
       )}
     </div>

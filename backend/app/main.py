@@ -1,5 +1,9 @@
+import logging
 from contextlib import asynccontextmanager
+
+logger = logging.getLogger("cws.api")
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
@@ -86,18 +90,19 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         error_messages.append(f"{loc}: {msg}")
 
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
             "success": False,
             "message": "Validation failure: " + "; ".join(error_messages),
             "error_code": "VALIDATION_ERROR",
-            "details": exc.errors(),
+            "details": jsonable_encoder(exc.errors(), custom_encoder={Exception: str}),
         },
     )
 
 
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled server exception on %s %s: %s", request.method, request.url.path, exc)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={

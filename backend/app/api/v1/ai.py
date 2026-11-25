@@ -1,5 +1,5 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, Body, status
+from fastapi import APIRouter, Depends, Query, UploadFile, File
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.user import User
@@ -12,25 +12,45 @@ router = APIRouter(prefix="/ai", tags=["AI Processing & Human Review"])
 
 
 @router.post("/tag/{media_id}", response_model=MediaItemResponse)
-def trigger_ai_labeling(
+async def trigger_ai_labeling(
     media_id: str,
+    force: bool = Query(False),
+    file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
 ):
     """
-    Submits an authorized media file to the AI Vision labeling engine.
+    Submits an authorized media file (or uploaded image bytes) to the AI Vision engine.
     Labels arrive strictly in 'pending' status for subsequent human review.
     """
-    return TaggingService.trigger_ai_tagging(db, media_id, current_user)
+    image_bytes = await file.read() if file is not None else None
+    mime_type = file.content_type if file is not None else None
+    return TaggingService.trigger_ai_tagging(
+        db=db,
+        media_id=media_id,
+        user=current_user,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        force=force,
+    )
 
 
 @router.get("/reviews", response_model=List[MediaItemResponse])
 def get_pending_reviews(
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(["admin", "reviewer", "editor"])),
 ):
     """Retrieves media records that require staff tag review or verification."""
-    return TaggingService.get_pending_review_media(db)
+    return TaggingService.get_pending_review_media(
+        db,
+        user=current_user,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post("/reviews/{media_id}/tags/{tag_id}/approve", response_model=MediaItemResponse)

@@ -1,9 +1,9 @@
 export type MediaType = 'image' | 'video'
 export type ReviewStatus = 'pending' | 'verified'
 export type UsageRightsStatus = 'known' | 'unknown' | 'restricted'
-export type StorageSource = 'google_drive' | 'box'
+export type AIAnalysisStatus = 'not_analyzed' | 'completed' | 'uncertain' | 'failed'
 
-export const AI_CATEGORIES = [
+export const CLASSIFICATION_CATEGORIES = [
   'Research Friendly',
   'Social Media Friendly',
   'Professional',
@@ -16,16 +16,43 @@ export const AI_CATEGORIES = [
   'Creative & Design',
 ] as const
 
-export type AICategory = typeof AI_CATEGORIES[number]
+export interface AICategoryPrediction {
+  name: string
+  confidence: number
+}
+
+export interface AIWildlifeMetadata {
+  description?: string | null
+  wildlife_metadata?: {
+    species_common?: string | null
+    species_scientific?: string | null
+    behaviour?: string | null
+    habitat?: string | null
+    location?: string | null
+    capture_date?: string | null
+    research_context?: string | null
+  } | null
+  objects_and_scenes?: Array<{ name: string; confidence: number }>
+  visual_characteristics?: string[]
+  keywords?: string[]
+  image_quality?: {
+    quality?: string
+    composition?: string
+    clarity_score?: number
+  } | null
+  uncertain?: boolean
+  uncertainty_reason?: string | null
+}
 
 export interface TagSuggestion {
   id: string
   name: string
-  source: 'ai' | 'manual' | 'exif'
-  confidence?: number
+  source: 'ai' | 'manual' | 'exif' | 'imported'
+  category?: string | null
+  confidence?: number | null
   status: 'suggested' | 'approved' | 'rejected'
-  reviewedBy?: string
-  reviewedAt?: string
+  reviewedBy?: string | null
+  reviewedAt?: string | null
 }
 
 export interface MediaItem {
@@ -34,26 +61,33 @@ export interface MediaItem {
   file_name: string
   drive_url: string
   thumbnail_url: string
-  preview_url?: string
+  preview_url?: string | null
   mime_type: string
   media_type: MediaType
-  file_size_bytes?: number
+  file_size_bytes?: number | null
   description: string
-  species_common?: string
-  species_scientific?: string
-  location?: string
-  capture_date?: string
-  photographer?: string
-  programme?: string
+  species_common?: string | null
+  species_scientific?: string | null
+  location?: string | null
+  capture_date?: string | null
+  photographer?: string | null
+  programme?: string | null
   keywords: string[]
   ai_suggested_tags: string[]
   verified_tags: string[]
   detailed_tags?: TagSuggestion[]
   review_status: ReviewStatus
+  ai_analysis_status: AIAnalysisStatus
+  ai_model?: string | null
+  ai_processing_ms?: number | null
+  ai_analyzed_at?: string | null
+  ai_error_message?: string | null
+  ai_categories: AICategoryPrediction[]
+  ai_wildlife_metadata?: AIWildlifeMetadata | null
   usage_rights_status: UsageRightsStatus
-  usage_license?: string
-  credit_requirements?: string
-  consent_status?: string
+  usage_license?: string | null
+  credit_requirements?: string | null
+  consent_status?: string | null
   created_at: string
   updated_at: string
   // AI classification & Cloud Storage extensions
@@ -70,7 +104,6 @@ export interface MediaItem {
 export interface MediaFilterParams {
   search?: string
   category?: string
-  storageSource?: StorageSource | 'all'
   mediaType?: MediaType | 'all'
   species?: string
   location?: string
@@ -80,9 +113,7 @@ export interface MediaFilterParams {
   programme?: string
   reviewStatus?: ReviewStatus | 'all'
   usageRights?: UsageRightsStatus | 'all'
-  sortBy?: 'recently_added' | 'recently_indexed' | 'oldest_first' | 'oldest_capture' | 'most_relevant' | 'highest_confidence' | 'newest_capture' | 'name_asc'
-  searchMode?: 'all' | 'visual' | 'natural' | 'keyword' | 'nlp'
-  favouriteOnly?: boolean
+  sortBy?: 'newest_capture' | 'oldest_capture' | 'recently_indexed' | 'recently_updated' | 'name_asc'
   page?: number
   pageSize?: number
 }

@@ -1,7 +1,7 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from sqlalchemy import or_, desc, asc
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from app.models.fact import Fact
 from app.models.fact_version import FactVersion
 from app.models.activity_log import ActivityLog
@@ -66,9 +66,9 @@ class FactsService:
     ) -> Dict[str, Any]:
         query = db.query(Fact)
 
-        # By default for viewers, only return approved facts unless explicitly requested
+        # Viewers are strictly scoped to approved facts only
         is_viewer = user and user.role.lower() == "viewer"
-        if is_viewer and (not approval_status or approval_status.lower() == "all"):
+        if is_viewer:
             query = query.filter(Fact.approval_status == "approved")
         elif approval_status and approval_status.lower() != "all":
             query = query.filter(Fact.approval_status == approval_status.lower())
@@ -113,10 +113,12 @@ class FactsService:
         }
 
     @classmethod
-    def get_fact_by_id(cls, db: Session, fact_id: str) -> Dict[str, Any]:
-        fact = db.query(Fact).filter(Fact.id == fact_id).first()
+    def get_fact_by_id(cls, db: Session, fact_id: str, user: Optional[User] = None) -> Dict[str, Any]:
+        fact = db.query(Fact).options(selectinload(Fact.versions)).filter(Fact.id == fact_id).first()
         if not fact:
             raise NotFoundException(resource="Institutional Fact", identifier=fact_id)
+        if user and user.role.lower() == "viewer" and fact.approval_status != "approved":
+            raise PermissionDeniedException("access unapproved or outdated institutional facts")
         return cls.serialize_fact(fact, include_versions=True)
 
     @classmethod
@@ -124,36 +126,40 @@ class FactsService:
         if not data.get("source_document_name") or not data.get("reporting_period"):
             raise ValidationErrorException("Every fact requires an identifiable source document and reporting period.")
 
-        fact = Fact(
-            title=data["title"],
-            fact_value=data["fact_value"],
-            description=data.get("description"),
-            category=data["category"],
-            reporting_period=data["reporting_period"],
-            source_document_name=data["source_document_name"],
-            source_drive_file_id=data.get("source_drive_file_id"),
-            source_url=data["source_url"],
-            approval_status="pending",  # Always begins as pending
-            created_by=user.full_name,
-        )
-        db.add(fact)
-        db.flush()
+        try:
+            fact = Fact(
+                title=data["title"],
+                fact_value=data["fact_value"],
+                description=data.get("description"),
+                category=data["category"],
+                reporting_period=data["reporting_period"],
+                source_document_name=data["source_document_name"],
+                source_drive_file_id=data.get("source_drive_file_id"),
+                source_url=data["source_url"],
+                approval_status="pending",  # Always begins as pending
+                created_by=user.full_name,
+            )
+            db.add(fact)
+            db.flush()
 
-        # Record activity
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="fact_created",
-            action_label="Created pending institutional fact",
-            entity_type="fact",
-            entity_id=fact.id,
-            entity_title=fact.title,
-            details=f"Submitted fact '{fact.title}' for review with source reference '{fact.source_document_name}'.",
-        )
-        db.add(log)
-        db.commit()
-        db.refresh(fact)
+            # Record activity
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="fact_created",
+                action_label="Created pending institutional fact",
+                entity_type="fact",
+                entity_id=fact.id,
+                entity_title=fact.title,
+                details=f"Submitted fact '{fact.title}' for review with source reference '{fact.source_document_name}'.",
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(fact)
+        except Exception:
+            db.rollback()
+            raise
 
         return cls.serialize_fact(fact, include_versions=True)
 
@@ -165,51 +171,55 @@ class FactsService:
 
         change_reason = updates.pop("change_reason", "Fact details modified")
 
-        # Capture version snapshot before modification
-        previous_value = fact.fact_value
-        previous_status = fact.approval_status
+        try:
+            # Capture version snapshot before modification
+            previous_value = fact.fact_value
+            previous_status = fact.approval_status
 
-        # If previously approved, modifying triggers re-review
-        reset_status = previous_status == "approved"
-        new_status = "pending" if reset_status else previous_status
+            # If previously approved, modifying triggers re-review
+            reset_status = previous_status == "approved"
+            new_status = "pending" if reset_status else previous_status
 
-        for key, value in updates.items():
-            if value is not None and hasattr(fact, key):
-                setattr(fact, key, value)
+            for key, value in updates.items():
+                if value is not None and hasattr(fact, key):
+                    setattr(fact, key, value)
 
-        if reset_status:
-            fact.approval_status = "pending"
-            fact.last_reviewed_at = None
+            if reset_status:
+                fact.approval_status = "pending"
+                fact.last_reviewed_at = None
 
-        fact.updated_at = datetime.now(timezone.utc)
+            fact.updated_at = datetime.now(timezone.utc)
 
-        # Add version record
-        version = FactVersion(
-            fact_id=fact.id,
-            previous_value=previous_value,
-            new_value=fact.fact_value,
-            previous_status=previous_status,
-            new_status=new_status,
-            changed_by=user.full_name,
-            change_reason=change_reason + (" (status reset to pending for re-review)" if reset_status else ""),
-        )
-        db.add(version)
+            # Add version record
+            version = FactVersion(
+                fact_id=fact.id,
+                previous_value=previous_value,
+                new_value=fact.fact_value,
+                previous_status=previous_status,
+                new_status=new_status,
+                changed_by=user.full_name,
+                change_reason=change_reason + (" (status reset to pending for re-review)" if reset_status else ""),
+            )
+            db.add(version)
 
-        # Log activity
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="fact_updated",
-            action_label="Updated institutional fact",
-            entity_type="fact",
-            entity_id=fact.id,
-            entity_title=fact.title,
-            details=f"Modified fact '{fact.title}'. {change_reason}",
-        )
-        db.add(log)
-        db.commit()
-        db.refresh(fact)
+            # Log activity
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="fact_updated",
+                action_label="Updated institutional fact",
+                entity_type="fact",
+                entity_id=fact.id,
+                entity_title=fact.title,
+                details=f"Modified fact '{fact.title}'. {change_reason}",
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(fact)
+        except Exception:
+            db.rollback()
+            raise
 
         return cls.serialize_fact(fact, include_versions=True)
 
@@ -219,47 +229,51 @@ class FactsService:
         if not fact:
             raise NotFoundException(resource="Institutional Fact", identifier=fact_id)
 
-        # Enforce self-approval prevention rule unless user is overarching admin or test persona
+        # Enforce self-approval prevention rule unless user is overarching admin
         if fact.created_by and (fact.created_by.lower() == user.full_name.lower()) and user.role.lower() != "admin":
             raise PermissionDeniedException("Creators are not permitted to sign off on their own submitted facts. A separate reviewer is required.")
 
-        previous_status = fact.approval_status
-        approver = reviewer_name or user.full_name
-        now = datetime.now(timezone.utc)
+        try:
+            previous_status = fact.approval_status
+            approver = reviewer_name or user.full_name
+            now = datetime.now(timezone.utc)
 
-        fact.approval_status = "approved"
-        fact.approved_by = approver
-        fact.approved_at = now
-        fact.last_reviewed_at = now
-        fact.updated_at = now
+            fact.approval_status = "approved"
+            fact.approved_by = approver
+            fact.approved_at = now
+            fact.last_reviewed_at = now
+            fact.updated_at = now
 
-        # Add version tracking record
-        version = FactVersion(
-            fact_id=fact.id,
-            previous_value=fact.fact_value,
-            new_value=fact.fact_value,
-            previous_status=previous_status,
-            new_status="approved",
-            changed_by=approver,
-            change_reason=f"Formally verified and approved by {approver}.",
-        )
-        db.add(version)
+            # Add version tracking record
+            version = FactVersion(
+                fact_id=fact.id,
+                previous_value=fact.fact_value,
+                new_value=fact.fact_value,
+                previous_status=previous_status,
+                new_status="approved",
+                changed_by=approver,
+                change_reason=f"Formally verified and approved by {approver}.",
+            )
+            db.add(version)
 
-        # Log activity
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="fact_approved",
-            action_label="Approved institutional fact",
-            entity_type="fact",
-            entity_id=fact.id,
-            entity_title=fact.title,
-            details=f"Verified source documentation '{fact.source_document_name}' and signed off reporting period '{fact.reporting_period}'.",
-        )
-        db.add(log)
-        db.commit()
-        db.refresh(fact)
+            # Log activity
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="fact_approved",
+                action_label="Approved institutional fact",
+                entity_type="fact",
+                entity_id=fact.id,
+                entity_title=fact.title,
+                details=f"Verified source documentation '{fact.source_document_name}' and signed off reporting period '{fact.reporting_period}'.",
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(fact)
+        except Exception:
+            db.rollback()
+            raise
 
         return cls.serialize_fact(fact, include_versions=True)
 
@@ -269,40 +283,44 @@ class FactsService:
         if not fact:
             raise NotFoundException(resource="Institutional Fact", identifier=fact_id)
 
-        previous_status = fact.approval_status
-        actor = reviewer_name or user.full_name
-        now = datetime.now(timezone.utc)
+        try:
+            previous_status = fact.approval_status
+            actor = reviewer_name or user.full_name
+            now = datetime.now(timezone.utc)
 
-        fact.approval_status = "outdated"
-        fact.last_reviewed_at = now
-        fact.updated_at = now
+            fact.approval_status = "outdated"
+            fact.last_reviewed_at = now
+            fact.updated_at = now
 
-        change_note = reason or f"Marked outdated/superseded by {actor}"
+            change_note = reason or f"Marked outdated/superseded by {actor}"
 
-        version = FactVersion(
-            fact_id=fact.id,
-            previous_value=fact.fact_value,
-            new_value=fact.fact_value,
-            previous_status=previous_status,
-            new_status="outdated",
-            changed_by=actor,
-            change_reason=change_note,
-        )
-        db.add(version)
+            version = FactVersion(
+                fact_id=fact.id,
+                previous_value=fact.fact_value,
+                new_value=fact.fact_value,
+                previous_status=previous_status,
+                new_status="outdated",
+                changed_by=actor,
+                change_reason=change_note,
+            )
+            db.add(version)
 
-        log = ActivityLog(
-            user_id=user.id,
-            user_name=user.full_name,
-            user_role=user.role.capitalize(),
-            action="fact_marked_outdated",
-            action_label="Marked fact as outdated",
-            entity_type="fact",
-            entity_id=fact.id,
-            entity_title=fact.title,
-            details=change_note,
-        )
-        db.add(log)
-        db.commit()
-        db.refresh(fact)
+            log = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="fact_marked_outdated",
+                action_label="Marked fact as outdated",
+                entity_type="fact",
+                entity_id=fact.id,
+                entity_title=fact.title,
+                details=change_note,
+            )
+            db.add(log)
+            db.commit()
+            db.refresh(fact)
+        except Exception:
+            db.rollback()
+            raise
 
         return cls.serialize_fact(fact, include_versions=True)

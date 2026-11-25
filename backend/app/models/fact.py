@@ -37,4 +37,5 @@ class Fact(Base):
 
     __table_args__ = (
         Index("ix_facts_category_status", "category", "approval_status"),
+        Index("ix_facts_status_updated", "approval_status", "updated_at"),
     )

@@ -1,15 +1,15 @@
 from typing import Optional, List
-from pydantic import BaseModel
-from app.schemas.media import TagSuggestion, MediaItemResponse
+from pydantic import BaseModel, Field
+from app.schemas.media import TagSuggestion
 
 
 class TagReviewActionRequest(BaseModel):
-    reviewer: Optional[str] = None
+    reviewer: Optional[str] = Field(None, max_length=255)
 
 
 class AddManualTagRequest(BaseModel):
-    tag_name: str
-    reviewer: Optional[str] = None
+    tag_name: str = Field(..., min_length=1, max_length=128)
+    reviewer: Optional[str] = Field(None, max_length=255)
 
 
 class AIReviewItemResponse(BaseModel):

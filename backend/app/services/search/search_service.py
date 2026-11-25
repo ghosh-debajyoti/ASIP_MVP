@@ -49,7 +49,7 @@ class UnifiedSearchService:
             user=user,
         )
 
-        total_count = media_res["total"] + facts_res["total"]
+        total_count = (media_res.get("total") or 0) + (facts_res.get("total") or 0)
 
         return {
             "media": media_res["items"],

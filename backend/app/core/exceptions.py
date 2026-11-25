@@ -35,6 +35,30 @@ class UnauthorizedException(CWSException):
         )
 
 
+class EmailNotVerifiedException(CWSException):
+    def __init__(self, message: str = "Email verification is required before accessing this resource."):
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            message=message,
+            error_code="EMAIL_NOT_VERIFIED",
+        )
+
+
+class AccountLinkRequiredException(CWSException):
+    def __init__(
+        self,
+        message: str = (
+            "An account with this email already exists and is not linked to this Firebase UID. "
+            "Contact an administrator to link accounts safely."
+        ),
+    ):
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            message=message,
+            error_code="ACCOUNT_LINK_REQUIRED",
+        )
+
+
 class DuplicateResourceException(CWSException):
     def __init__(self, resource: str, field: str, value: str):
         super().__init__(
@@ -47,7 +71,25 @@ class DuplicateResourceException(CWSException):
 class ValidationErrorException(CWSException):
     def __init__(self, message: str):
         super().__init__(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             message=message,
             error_code="VALIDATION_ERROR",
+        )
+
+
+class AIProviderConfigurationError(CWSException):
+    def __init__(self, message: str):
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            message=message,
+            error_code="AI_PROVIDER_CONFIGURATION_ERROR",
+        )
+
+
+class AIProviderError(CWSException):
+    def __init__(self, message: str, status_code: int = status.HTTP_502_BAD_GATEWAY):
+        super().__init__(
+            status_code=status_code,
+            message=message,
+            error_code="AI_PROVIDER_ERROR",
         )

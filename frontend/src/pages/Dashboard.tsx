@@ -1,120 +1,174 @@
-import React, { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import React, { useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Image,
+  Image as ImageIcon,
   Sparkles,
-  Layers,
-  FolderSync,
   Clock,
-  HardDrive,
-  Cloud,
   CheckCircle2,
-  XCircle,
   ArrowRight,
-  Search,
-  BookOpen,
-  Camera,
-  Briefcase,
-  GraduationCap,
-  Megaphone,
-  User,
-  Trees,
-  FileText,
-  Calendar,
-  Palette,
-  ExternalLink,
-  ShieldCheck,
+  Lock,
+  Activity,
+  BarChart3,
+  Cpu,
 } from 'lucide-react'
 import { dashboardService } from '../services/dashboard.service'
-import { activityService } from '../services/activity.service'
-import { driveService } from '../services/drive.service'
 import { mediaService } from '../services/media.service'
+import { activityService } from '../services/activity.service'
+import { useAuth } from '../context/AuthContext'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { Alert } from '../components/ui/Alert'
 import { Skeleton } from '../components/ui/Skeleton'
 import { AI_CATEGORIES, AICategory } from '../types/media'
 
 export const Dashboard: React.FC = () => {
-  const navigate = useNavigate()
-  const [searchQuery, setSearchQuery] = useState('')
+  const { isAuthenticated, isAuthLoading } = useAuth()
 
-  // Dashboard Stats
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    isError: statsError,
+    error: statsErrObj,
+    refetch: refetchStats,
+  } = useQuery({
     queryKey: ['dashboardStats'],
     queryFn: () => dashboardService.getStats(),
+    enabled: isAuthenticated,
   })
 
-  // All media for exact category distribution
-  const { data: mediaData, isLoading: mediaLoading } = useQuery({
-    queryKey: ['mediaAllOverview'],
-    queryFn: () => mediaService.getMedia({ pageSize: 100 }),
+  const {
+    data: recentMedia,
+    isLoading: recentLoading,
+    isError: recentError,
+    refetch: refetchRecent,
+  } = useQuery({
+    queryKey: ['recentMedia'],
+    queryFn: () => dashboardService.getRecentMedia(4),
+    enabled: isAuthenticated,
   })
 
-  // Recent Activity
-  const { data: activityData, isLoading: activityLoading } = useQuery({
-    queryKey: ['recentActivity'],
+  const { data: mediaSample, isLoading: sampleLoading } = useQuery({
+    queryKey: ['dashboardMediaSample'],
+    queryFn: () => mediaService.getMedia({ page: 1, pageSize: 100 }),
+    enabled: isAuthenticated,
+  })
+
+  const { data: recentActivity, isLoading: activityLoading } = useQuery({
+    queryKey: ['dashboardRecentActivity'],
     queryFn: () => activityService.getActivity({ pageSize: 5 }),
+    enabled: isAuthenticated,
   })
 
-  // Google Drive & Box Connections
-  const { data: driveConn } = useQuery({
-    queryKey: ['driveConnection'],
-    queryFn: () => driveService.getConnection(),
-  })
+  const derivedMetrics = useMemo(() => {
+    const items = mediaSample?.items || []
+    let aiClassified = 0
+    let completed = 0
+    let uncertain = 0
+    let failed = 0
+    let notAnalyzed = 0
+    const categoryCounts: Record<string, number> = {}
 
-  const { data: boxConn } = useQuery({
-    queryKey: ['boxConnection'],
-    queryFn: () => driveService.getBoxConnection(),
-  })
-
-  // Calculate live numbers
-  const allMedia = mediaData?.items || []
-  const totalImages = stats?.total_images ?? (mediaData ? allMedia.filter(m => m.media_type === 'image').length : (stats?.photographs ?? 0))
-  const aiClassified = stats?.ai_classified ?? allMedia.filter(m => (m.categories && m.categories.length > 0) || (m.verified_tags && m.verified_tags.length > 0)).length
-  const unclassified = Math.max(0, totalImages - aiClassified)
-
-  // Compute category count breakdown
-  const categoryCounts: Record<string, number> = {}
-  AI_CATEGORIES.forEach(cat => {
-    categoryCounts[cat] = 0
-  })
-  allMedia.forEach(item => {
-    item.categories?.forEach(cat => {
-      if (categoryCounts[cat] !== undefined) {
-        categoryCounts[cat] += 1
+    for (const item of items) {
+      if (item.ai_analysis_status === 'completed') {
+        completed += 1
+        aiClassified += 1
+      } else if (item.ai_analysis_status === 'uncertain') {
+        uncertain += 1
+        aiClassified += 1
+      } else if (item.ai_analysis_status === 'failed') {
+        failed += 1
+      } else {
+        notAnalyzed += 1
       }
-    })
-  })
 
-  const categoriesDetected = Object.values(categoryCounts).filter(c => c > 0).length
+      for (const cat of item.ai_categories || []) {
+        categoryCounts[cat.name] = (categoryCounts[cat.name] || 0) + 1
+      }
+    }
 
-  // Icon mapping for 10 initial categories
-  const categoryMeta: Record<AICategory, { icon: React.ReactNode; color: string; border: string; bg: string }> = {
-    'Research Friendly': {
-      icon: <BookOpen className="w-4 h-4 text-blue-600" />,
-      color: 'text-blue-700',
-      border: 'border-blue-100 hover:border-blue-300',
-      bg: 'bg-blue-50/60',
+    const sortedCategories = Object.entries(categoryCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+
+    return {
+      aiClassified,
+      completed,
+      uncertain,
+      failed,
+      notAnalyzed,
+      sortedCategories,
+      sampleTotal: items.length,
+    }
+  }, [mediaSample])
+
+  if (isAuthLoading) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-9 w-64" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(n => (
+            <Skeleton key={n} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Skeleton className="h-72 rounded-2xl" />
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-lg mx-auto my-12 space-y-4 shadow-subtle">
+        <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto text-slate-600">
+          <Lock className="w-5 h-5" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold text-slate-900">Sign in to view Archive Overview</h2>
+          <p className="text-sm text-slate-500">
+            Dashboard metrics reflect live records from your authenticated workspace.
+          </p>
+        </div>
+        <Link
+          to="/profile"
+          className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
+        >
+          Go to Profile & Sign In
+        </Link>
+      </div>
+    )
+  }
+
+  const statCards = [
+    {
+      label: 'Total Indexed Media',
+      value: stats?.total_media ?? 0,
+      subtext: `${stats?.photographs ?? 0} images • ${stats?.videos ?? 0} videos`,
+      icon: ImageIcon,
     },
-    'Social Media Friendly': {
-      icon: <Camera className="w-4 h-4 text-pink-600" />,
-      color: 'text-pink-700',
-      border: 'border-pink-100 hover:border-pink-300',
-      bg: 'bg-pink-50/60',
+    {
+      label: 'AI-Classified Images',
+      value: derivedMetrics.aiClassified,
+      subtext:
+        derivedMetrics.sampleTotal > 0
+          ? `Out of ${derivedMetrics.sampleTotal} loaded assets`
+          : 'No analyzed records yet',
+      icon: Sparkles,
     },
-    'Professional': {
-      icon: <Briefcase className="w-4 h-4 text-slate-700" />,
-      color: 'text-slate-800',
-      border: 'border-slate-200 hover:border-slate-300',
-      bg: 'bg-slate-50',
+    {
+      label: 'Pending AI Review',
+      value: stats?.pending_reviews ?? 0,
+      subtext: 'Items awaiting tag verification',
+      icon: Clock,
     },
-    'Educational': {
-      icon: <GraduationCap className="w-4 h-4 text-emerald-600" />,
-      color: 'text-emerald-700',
-      border: 'border-emerald-100 hover:border-emerald-300',
-      bg: 'bg-emerald-50/60',
+    {
+      label: 'Verified Media',
+      value: Math.max(0, (stats?.total_media ?? 0) - (stats?.pending_reviews ?? 0)),
+      subtext: 'All suggested tags resolved',
+      icon: CheckCircle2,
     },
     'Marketing & Advertising': {
       icon: <Megaphone className="w-4 h-4 text-amber-600" />,
@@ -165,374 +219,263 @@ export const Dashboard: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      {/* Top Banner & AI Search */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 sm:p-8 text-white shadow-sm border border-slate-800">
-        <div className="max-w-3xl space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-indigo-200 text-xs font-semibold backdrop-blur-sm border border-white/10">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Centre for Wildlife Studies • Intelligent Cloud Layer</span>
-          </div>
-
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            CWS SMART ARCHIVE
-          </h1>
-
-          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            AI-powered image classification and semantic visual discovery operating seamlessly over your connected Google Drive and Box accounts.
+      {/* Clean Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Live overview of indexed media assets, AI classification coverage, and processing activity.
           </p>
-
-          {/* Quick AI Search Bar */}
-          <form onSubmit={handleSearchSubmit} className="pt-3">
-            <div className="relative max-w-xl">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search archive with AI natural language, visual concepts, or keywords..."
-                className="w-full pl-10 pr-24 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white placeholder-slate-400 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:bg-white/15 transition-all shadow-inner"
-              />
-              <button
-                type="submit"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-all shadow-sm"
-              >
-                Search
-              </button>
-            </div>
-          </form>
         </div>
+
+        <Link
+          to="/media"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors self-start sm:self-auto"
+        >
+          <span>Browse Media Library</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
       </div>
 
-      {/* 4 Compact Statistics Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Images */}
-        <Card className="border border-slate-200 shadow-xs hover:border-slate-300 transition-all bg-white">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Total Images</span>
-              <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                <Image className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2">
-              {statsLoading ? (
-                <Skeleton className="h-7 w-16" />
-              ) : (
-                <div className="text-2xl font-bold text-slate-900 tracking-tight">{totalImages}</div>
-              )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Indexed from connected drives</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* AI Classified Images */}
-        <Card className="border border-slate-200 shadow-xs hover:border-slate-300 transition-all bg-white">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">AI Classified</span>
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                <Sparkles className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2">
-              {statsLoading ? (
-                <Skeleton className="h-7 w-16" />
-              ) : (
-                <div className="text-2xl font-bold text-slate-900 tracking-tight">{aiClassified}</div>
-              )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Categorized by visual content</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Unclassified Images */}
-        <Card className="border border-slate-200 shadow-xs hover:border-slate-300 transition-all bg-white">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Unclassified</span>
-              <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                <Layers className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2">
-              {statsLoading ? (
-                <Skeleton className="h-7 w-16" />
-              ) : (
-                <div className="text-2xl font-bold text-slate-900 tracking-tight">{unclassified}</div>
-              )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Awaiting automated classification</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Total Categories */}
-        <Card className="border border-slate-200 shadow-xs hover:border-slate-300 transition-all bg-white">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Categories Detected</span>
-              <div className="w-8 h-8 rounded-lg bg-violet-50 text-violet-600 flex items-center justify-center">
-                <Palette className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2">
-              {statsLoading ? (
-                <Skeleton className="h-7 w-16" />
-              ) : (
-                <div className="text-2xl font-bold text-slate-900 tracking-tight">
-                  {categoriesDetected} <span className="text-xs font-normal text-slate-400">/ 10</span>
-                </div>
-              )}
-              <p className="text-[11px] text-slate-400 mt-0.5">Active AI taxonomies</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Connected Storage Status Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {/* Google Drive Status */}
-        <div className="p-4 rounded-xl border border-slate-200 bg-white flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
-              <HardDrive className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-900">Google Drive</span>
-                {driveConn?.connected ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md font-medium border border-emerald-200">
-                    <CheckCircle2 className="w-2.5 h-2.5" /> Connected
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium border border-slate-200">
-                    <XCircle className="w-2.5 h-2.5" /> Disconnected
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {driveConn?.connected ? driveConn.google_email || 'Account active' : 'Connect in Settings or Profile'}
-              </p>
-            </div>
-          </div>
-          <Link
-            to="/settings"
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors"
-          >
-            {driveConn?.connected ? 'Manage' : 'Connect'}
-          </Link>
-        </div>
-
-        {/* Box Status */}
-        <div className="p-4 rounded-xl border border-slate-200 bg-white flex items-center justify-between shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-sky-50 border border-sky-100 flex items-center justify-center text-sky-600">
-              <Cloud className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-900">Box Cloud Storage</span>
-                {boxConn?.connected ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md font-medium border border-emerald-200">
-                    <CheckCircle2 className="w-2.5 h-2.5" /> Connected
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded-md font-medium border border-slate-200">
-                    <XCircle className="w-2.5 h-2.5" /> Disconnected
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {boxConn?.connected ? boxConn.box_email || 'Account active' : 'Connect in Settings or Profile'}
-              </p>
-            </div>
-          </div>
-          <Link
-            to="/settings"
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 px-2.5 py-1 rounded-lg hover:bg-indigo-50 transition-colors"
-          >
-            {boxConn?.connected ? 'Manage' : 'Connect'}
-          </Link>
-        </div>
-      </div>
-
-      {/* AI Classification Overview (10 Initial Categories) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-indigo-600" />
-              <span>AI Classification Overview</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              Visual content taxonomy automatically assigned to images from connected storage.
-            </p>
-          </div>
-          <Link
-            to="/media"
-            className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
-          >
-            <span>View All in Media</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-          {AI_CATEGORIES.map(category => {
-            const meta = categoryMeta[category]
-            const count = categoryCounts[category] || 0
-            return (
-              <button
-                key={category}
-                onClick={() => navigate(`/media?category=${encodeURIComponent(category)}`)}
-                className={`p-3.5 rounded-xl border ${meta.border} bg-white hover:shadow-xs transition-all text-left group flex flex-col justify-between h-24`}
-              >
-                <div className="flex items-center justify-between w-full">
-                  <div className={`w-7 h-7 rounded-lg ${meta.bg} flex items-center justify-center shrink-0`}>
-                    {meta.icon}
-                  </div>
-                  <span className="text-xs font-bold text-slate-800 tabular-nums">
-                    {count}
-                  </span>
-                </div>
-                <div>
-                  <div className={`text-xs font-semibold ${meta.color} group-hover:text-indigo-600 transition-colors leading-tight line-clamp-1`}>
-                    {category}
-                  </div>
-                  <span className="text-[10px] text-slate-400">
-                    {count === 1 ? '1 image' : `${count} images`}
-                  </span>
-                </div>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* Recent Activity & Recent Images Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recent Activity */}
-        <Card className="border border-slate-200 shadow-xs bg-white">
-          <CardHeader className="p-5 pb-3 flex flex-row items-center justify-between">
-            <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Clock className="w-4 h-4 text-indigo-600" />
-              <span>Recent Activity</span>
-            </CardTitle>
-            <Link
-              to="/activity"
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+      {/* Error State */}
+      {(statsError || recentError) && (
+        <Alert variant="error" title="Unable to load dashboard metrics">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              {(statsErrObj as Error)?.message || 'Failed to retrieve live statistics from the backend API.'}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                refetchStats()
+                refetchRecent()
+              }}
             >
-              View Full Log
-            </Link>
-          </CardHeader>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
-          <CardContent className="p-5 pt-0">
-            {activityLoading ? (
-              <div className="space-y-3 py-2">
-                <Skeleton className="h-10 w-full" />
-                <Skeleton className="h-10 w-full" />
+      {/* Primary KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {statCards.map(card => {
+          const Icon = card.icon
+          return (
+            <Card key={card.label} className="p-5">
+              <div className="flex items-start justify-between">
+                <span className="text-xs font-medium text-slate-500">{card.label}</span>
+                <div className="p-2 rounded-xl bg-slate-100 text-slate-700">
+                  <Icon className="w-4 h-4" />
+                </div>
               </div>
-            ) : !activityData?.items || activityData.items.length === 0 ? (
-              /* Genuine Empty State */
-              <div className="text-center py-8 px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
-                <Clock className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <h4 className="text-xs font-bold text-slate-700">No Recent Activity</h4>
-                <p className="text-[11px] text-slate-400 max-w-xs mx-auto mt-1">
-                  Actions such as cloud storage synchronizations, AI classifications, and manual category revisions will appear here chronologically.
-                </p>
+              <div className="mt-3">
+                {statsLoading || sampleLoading ? (
+                  <Skeleton className="h-8 w-16 mb-1.5" />
+                ) : (
+                  <div className="text-2xl font-bold text-slate-900 tracking-tight">
+                    {card.value}
+                  </div>
+                )}
+                <p className="text-xs text-slate-400 mt-1">{card.subtext}</p>
+              </div>
+            </Card>
+          )
+        })}
+      </div>
+
+      {/* Middle Row: Category Distribution & AI Processing Status */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-slate-500" />
+              <CardTitle>Category Distribution</CardTitle>
+            </div>
+            <span className="text-xs text-slate-400">From AI classifications</span>
+          </CardHeader>
+          <CardContent>
+            {sampleLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map(i => (
+                  <Skeleton key={i} className="h-6 rounded-lg" />
+                ))}
+              </div>
+            ) : derivedMetrics.sortedCategories.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No AI classification categories recorded yet.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
-                {activityData.items.map(item => (
-                  <div key={item.id} className="py-2.5 flex items-start gap-3 first:pt-1 last:pb-1">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-slate-800 leading-tight truncate">
-                        {item.action_label}
-                      </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-                        {item.entity_title} • by {item.user_name}
-                      </p>
+              <div className="space-y-3">
+                {derivedMetrics.sortedCategories.map(([name, count]) => {
+                  const pct = Math.round((count / Math.max(1, derivedMetrics.sampleTotal)) * 100)
+                  return (
+                    <div key={name} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-800">{name}</span>
+                        <span className="text-slate-500">
+                          {count} asset{count === 1 ? '' : 's'} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full bg-cws-navy rounded-full transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     </div>
-                    <span className="text-[10px] text-slate-400 shrink-0">
-                      {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </CardContent>
         </Card>
 
-        {/* Recently Added Images */}
-        <Card className="border border-slate-200 shadow-xs bg-white">
-          <CardHeader className="p-5 pb-3 flex flex-row items-center justify-between">
-            <CardTitle className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Image className="w-4 h-4 text-indigo-600" />
-              <span>Recently Added Images</span>
-            </CardTitle>
-            <Link
-              to="/media"
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-            >
-              Browse Media
-            </Link>
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-slate-500" />
+              <CardTitle>AI Processing Status</CardTitle>
+            </div>
+            <span className="text-xs text-slate-400">Indexed media states</span>
           </CardHeader>
-
-          <CardContent className="p-5 pt-0">
-            {mediaLoading ? (
-              <div className="grid grid-cols-2 gap-3 py-2">
-                <Skeleton className="h-28 rounded-xl" />
-                <Skeleton className="h-28 rounded-xl" />
+          <CardContent>
+            {sampleLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3, 4].map(i => (
+                  <Skeleton key={i} className="h-8 rounded-lg" />
+                ))}
               </div>
-            ) : allMedia.length === 0 ? (
-              /* Genuine Empty State */
-              <div className="text-center py-8 px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
-                <Image className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                <h4 className="text-xs font-bold text-slate-700">No Images in Archive</h4>
-                <p className="text-[11px] text-slate-400 max-w-xs mx-auto mt-1 mb-3">
-                  Connect your Google Drive or Box storage to automatically index and classify images.
-                </p>
-                <div className="flex justify-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => navigate('/settings')}
-                    className="text-xs"
-                  >
-                    Manage Storage Connections
-                  </Button>
-                </div>
+            ) : derivedMetrics.sampleTotal === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No indexed media available for AI processing summary.
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3">
-                {allMedia.slice(0, 4).map(item => (
-                  <div
-                    key={item.id}
-                    onClick={() => navigate(`/media/${item.id}`)}
-                    className="cursor-pointer group relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 hover:shadow-xs transition-all"
-                  >
-                    <div className="aspect-4/3 w-full overflow-hidden bg-slate-200 flex items-center justify-center">
-                      {item.thumbnail_url || item.drive_thumbnail_link ? (
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
+                  <div className="text-xs text-emerald-700 font-medium">Completed</div>
+                  <div className="text-xl font-bold text-emerald-900 mt-1">
+                    {derivedMetrics.completed}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80">
+                  <div className="text-xs text-amber-700 font-medium">Uncertain</div>
+                  <div className="text-xl font-bold text-amber-900 mt-1">
+                    {derivedMetrics.uncertain}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-xs text-slate-600 font-medium">Not Analyzed</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">
+                    {derivedMetrics.notAnalyzed}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/80">
+                  <div className="text-xs text-rose-700 font-medium">Failed</div>
+                  <div className="text-xl font-bold text-rose-900 mt-1">
+                    {derivedMetrics.failed}
+                  </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Bottom Row: Recent Media Additions & Recent Processing Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2">
+          <Card>
+            <CardHeader className="flex items-center justify-between">
+              <CardTitle>Recent Media Additions</CardTitle>
+              <Link to="/media" className="text-xs font-semibold text-cws-navy hover:underline">
+                View all
+              </Link>
+            </CardHeader>
+            <CardContent>
+              {recentLoading ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {[1, 2].map(n => (
+                    <Skeleton key={n} className="h-44 rounded-xl" />
+                  ))}
+                </div>
+              ) : !recentMedia || recentMedia.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  No media has been indexed yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {recentMedia.map(item => (
+                    <Link
+                      key={item.id}
+                      to={`/media/${item.id}`}
+                      className="group rounded-xl border border-slate-200 overflow-hidden hover:border-slate-300 hover:shadow-card transition-all bg-white"
+                    >
+                      <div className="aspect-16/10 bg-slate-100 overflow-hidden">
                         <img
-                          src={item.thumbnail_url || item.drive_thumbnail_link}
+                          src={item.thumbnail_url}
                           alt={item.file_name}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
-                      ) : (
-                        <Image className="w-6 h-6 text-slate-400" />
-                      )}
-                    </div>
-                    <div className="p-2 bg-white">
-                      <p className="text-xs font-semibold text-slate-800 truncate">{item.file_name}</p>
-                      <div className="flex items-center gap-1 mt-1">
-                        {item.categories && item.categories[0] ? (
-                          <span className="text-[9px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 truncate">
-                            {item.categories[0]}
-                          </span>
-                        ) : (
-                          <span className="text-[9px] text-slate-400">Unclassified</span>
-                        )}
                       </div>
+                      <div className="p-3 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {item.species_common || item.file_name}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {item.capture_date || 'Date not recorded'}
+                          </div>
+                        </div>
+                        <Badge
+                          variant={item.review_status === 'verified' ? 'success' : 'warning'}
+                          size="sm"
+                        >
+                          {item.review_status}
+                        </Badge>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-slate-500" />
+              <CardTitle>Recent Activity</CardTitle>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {activityLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map(n => (
+                  <Skeleton key={n} className="h-10 rounded-lg" />
+                ))}
+              </div>
+            ) : !recentActivity || recentActivity.items.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No recent processing activity recorded.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {recentActivity.items.map(act => (
+                  <div
+                    key={act.id}
+                    className="pb-3 border-b last:border-b-0 border-slate-100 last:pb-0 space-y-0.5"
+                  >
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      {act.action_label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {act.entity_title} • {act.user_name}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {act.timestamp ? act.timestamp.replace('T', ' ').slice(0, 16) : ''}
                     </div>
                   </div>
                 ))}

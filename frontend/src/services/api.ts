@@ -1,50 +1,113 @@
-import { mockStore } from '../mocks/mockStore'
+import { auth, waitForFirebaseAuthReady } from '../lib/firebase'
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
-export const isMockMode = (): boolean => {
-  return mockStore.getMockMode()
+export class ApiError extends Error {
+  status: number
+  errorCode?: string
+
+  constructor(message: string, status: number, errorCode?: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.errorCode = errorCode
+  }
+}
+
+export function buildApiUrl(endpoint: string): string {
+  const cleanBase = API_BASE_URL.replace(/\/$/, '')
+  let cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
+  if (cleanBase.endsWith('/api') && (cleanEndpoint === '/api' || cleanEndpoint.startsWith('/api/'))) {
+    cleanEndpoint = cleanEndpoint.slice(4) || '/'
+  }
+  return `${cleanBase}${cleanEndpoint}`
+}
+
+async function getFirebaseBearerToken(forceRefresh = false): Promise<string | null> {
+  await waitForFirebaseAuthReady()
+  if (!auth?.currentUser) {
+    return null
+  }
+  return auth.currentUser.getIdToken(forceRefresh)
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  const errorText = await response.text()
+  let errorDetail = `Request failed with status ${response.status}`
+  let errorCode: string | undefined
+  try {
+    const parsed = JSON.parse(errorText)
+    errorDetail = parsed.message || parsed.detail?.message || parsed.detail || errorDetail
+    errorCode = parsed.error_code || parsed.detail?.error_code
+  } catch {
+    const trimmed = errorText.trim()
+    if (response.status >= 500 && !trimmed) {
+      errorDetail = `Cannot reach backend API server (HTTP ${response.status}). Ensure FastAPI is running on port 8000.`
+      errorCode = 'BACKEND_UNREACHABLE'
+    } else if (trimmed && !trimmed.startsWith('<')) {
+      errorDetail = trimmed.slice(0, 240)
+    }
+  }
+  return new ApiError(errorDetail, response.status, errorCode)
 }
 
 export async function apiClient<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  _retried = false
 ): Promise<T> {
-  if (isMockMode()) {
-    throw new Error(`In mock mode: delegate endpoint ${endpoint} directly to mockStore service`)
-  }
+  const token = await getFirebaseBearerToken(false)
 
-  const currentRole = localStorage.getItem('cws_current_role') || 'admin'
-  const token = localStorage.getItem('cws_access_token')
-
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
     Accept: 'application/json',
-    'X-User-Role': currentRole,
+  }
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json'
   }
   if (token) {
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  const url = `${API_BASE_URL.replace(/\/$/, '')}/${endpoint.replace(/^\//, '')}`
+  const url = buildApiUrl(endpoint)
   const response = await fetch(url, {
     ...options,
     headers: {
       ...headers,
-      ...options.headers,
+      ...(options.headers as Record<string, string> | undefined),
     },
   })
 
-  if (!response.ok) {
-    const errorText = await response.text()
-    let errorDetail = `Request failed with status ${response.status}`
+  // Retry once on 401 by forcing Firebase ID token refresh if a user is active
+  if (response.status === 401 && !_retried && auth?.currentUser) {
     try {
-      const parsed = JSON.parse(errorText)
-      errorDetail = parsed.detail || parsed.message || errorDetail
-    } catch {
-      // ignore
+      const refreshedToken = await auth.currentUser.getIdToken(true)
+      const retryHeaders: Record<string, string> = {
+        ...headers,
+        ...(options.headers as Record<string, string> | undefined),
+        Authorization: `Bearer ${refreshedToken}`,
+      }
+      const retryResponse = await fetch(url, { ...options, headers: retryHeaders })
+      if (retryResponse.ok) {
+        return retryResponse.json()
+      }
+      if (retryResponse.status === 401) {
+        window.dispatchEvent(new CustomEvent('cws:unauthorized'))
+      }
+      throw await parseErrorResponse(retryResponse)
+    } catch (err) {
+      if (err instanceof ApiError) {
+        throw err
+      }
+      window.dispatchEvent(new CustomEvent('cws:unauthorized'))
     }
-    throw new Error(errorDetail)
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new CustomEvent('cws:unauthorized'))
+    }
+    throw await parseErrorResponse(response)
   }
 
   return response.json()

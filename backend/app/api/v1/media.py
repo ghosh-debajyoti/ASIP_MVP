@@ -3,8 +3,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.user import User
-from app.schemas.media import MediaCreate, MediaUpdate, MediaItemResponse, MediaListResponse
-from app.schemas.image import CategoriesUpdatePayload, TagsUpdatePayload, ReclassifyPayload
+from app.schemas.media import MediaCreate, MediaUpdate, MediaItemResponse, MediaListResponse, MediaTagsBreakdownResponse
 from app.services.media.media_service import MediaService
 from app.services.media.image_management_service import ImageManagementService
 from app.api.dependencies import get_current_user, require_roles
@@ -152,22 +151,11 @@ def delete_media_index(
     return MediaService.delete_media(db, media_id, current_user)
 
 
-@router.get("/{media_id}/tags")
+@router.get("/{media_id}/tags", response_model=MediaTagsBreakdownResponse)
 def get_media_tags(
     media_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves AI-suggested and human-verified tags separately for a media file."""
-    return MediaService.get_media_tags_breakdown(db, media_id)
-
-
-@router.patch("/{media_id}/tags")
-def update_media_tags(
-    media_id: str,
-    payload: TagsUpdatePayload,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Updates image tags manually and logs tags_modified."""
-    return ImageManagementService.update_tags(db, media_id, payload.tags, current_user)
+    return MediaService.get_media_tags_breakdown(db, media_id, user=current_user)
