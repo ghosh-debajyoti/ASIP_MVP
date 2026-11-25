@@ -31,6 +31,7 @@ class UnifiedSearchService:
             search=query,
             page=1,
             page_size=limit_per_module,
+            user=user,
         )
 
         facts_res = FactsService.get_facts_list(
@@ -41,7 +42,7 @@ class UnifiedSearchService:
             user=user,
         )
 
-        total_count = media_res["total"] + facts_res["total"]
+        total_count = (media_res.get("total") or 0) + (facts_res.get("total") or 0)
 
         return {
             "media": media_res["items"],

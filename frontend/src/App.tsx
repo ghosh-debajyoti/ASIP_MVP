@@ -4,24 +4,26 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from './context/AuthContext'
 import { ToastProvider } from './context/ToastContext'
 import { AppLayout } from './components/layout/AppLayout'
+import { ProtectedRoute } from './components/auth/ProtectedRoute'
 
-// Pages
+// Auth Pages
+import { LoginPage } from './pages/auth/LoginPage'
+import { RegisterPage } from './pages/auth/RegisterPage'
+import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
+import { VerifyEmailPage } from './pages/auth/VerifyEmailPage'
+
+// Four Primary Pages (+ Media Detail view & NotFound)
 import { Dashboard } from './pages/Dashboard'
 import { MediaLibrary } from './pages/MediaLibrary'
 import { MediaDetails } from './pages/MediaDetails'
-import { AIReview } from './pages/AIReview'
-import { FactsRegister } from './pages/FactsRegister'
-import { FactDetails } from './pages/FactDetails'
-import { FactForm } from './pages/FactForm'
-import { Activity } from './pages/Activity'
 import { Settings } from './pages/Settings'
-import { DrivePage } from './pages/DrivePage'
+import { Profile } from './pages/Profile'
 import { NotFound } from './pages/NotFound'
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 1000 * 60, // 1 minute
+      staleTime: 1000 * 30,
       refetchOnWindowFocus: false,
       retry: 1,
     },
@@ -35,20 +37,23 @@ export const App: React.FC = () => {
         <ToastProvider>
           <BrowserRouter>
             <Routes>
-              <Route element={<AppLayout />}>
-                <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/media" element={<MediaLibrary />} />
-                <Route path="/media/:id" element={<MediaDetails />} />
-                <Route path="/ai-review" element={<AIReview />} />
-                <Route path="/facts" element={<FactsRegister />} />
-                <Route path="/facts/new" element={<FactForm />} />
-                <Route path="/facts/:id" element={<FactDetails />} />
-                <Route path="/facts/:id/edit" element={<FactForm />} />
-                <Route path="/activity" element={<Activity />} />
-                <Route path="/drive" element={<DrivePage />} />
-                <Route path="/settings" element={<Settings />} />
-                <Route path="*" element={<NotFound />} />
+              {/* Public Authentication Routes */}
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+
+              {/* Protected Application Routes */}
+              <Route element={<ProtectedRoute />}>
+                <Route element={<AppLayout />}>
+                  <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/media" element={<MediaLibrary />} />
+                  <Route path="/media/:id" element={<MediaDetails />} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/profile" element={<Profile />} />
+                  <Route path="*" element={<NotFound />} />
+                </Route>
               </Route>
             </Routes>
           </BrowserRouter>

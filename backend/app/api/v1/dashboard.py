@@ -23,7 +23,7 @@ def get_dashboard_metrics(
     total media, photographs, videos, pending reviews, approved facts,
     and latest synchronisation timestamp.
     """
-    return DashboardService.get_aggregated_stats(db)
+    return DashboardService.get_aggregated_stats(db, user=current_user)
 
 
 @router.get("/recent-media", response_model=List[MediaItemResponse])
@@ -33,7 +33,7 @@ def get_recent_media_records(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves recently indexed or updated wildlife media records."""
-    return DashboardService.get_recent_media(db, limit=limit)
+    return DashboardService.get_recent_media(db, limit=limit, user=current_user)
 
 
 @router.get("/recent-facts", response_model=List[FactItemResponse])
@@ -43,7 +43,7 @@ def get_recent_facts_records(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves recently updated institutional facts."""
-    return DashboardService.get_recent_facts(db, limit=limit)
+    return DashboardService.get_recent_facts(db, limit=limit, user=current_user)
 
 
 @router.get("/pending-reviews", response_model=List[MediaItemResponse])
@@ -52,4 +52,4 @@ def get_pending_review_items(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves pending review items for review queue."""
-    return TaggingService.get_pending_review_media(db)
+    return TaggingService.get_pending_review_media(db, user=current_user)

@@ -1,9 +1,10 @@
 from typing import Optional, List
-from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class FactVersionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     fact_id: str
     previous_value: Optional[str] = None
@@ -14,11 +15,10 @@ class FactVersionResponse(BaseModel):
     change_reason: Optional[str] = None
     created_at: str
 
-    class Config:
-        from_attributes = True
-
 
 class FactItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     title: str
     fact_value: str
@@ -37,19 +37,16 @@ class FactItemResponse(BaseModel):
     updated_at: str
     versions: Optional[List[FactVersionResponse]] = None
 
-    class Config:
-        from_attributes = True
-
 
 class FactCreate(BaseModel):
-    title: str
-    fact_value: str
+    title: str = Field(..., min_length=1, max_length=255)
+    fact_value: str = Field(..., min_length=1)
     description: Optional[str] = None
-    category: str
-    reporting_period: str
-    source_document_name: str
-    source_drive_file_id: Optional[str] = None
-    source_url: str
+    category: str = Field(..., min_length=1, max_length=64)
+    reporting_period: str = Field(..., max_length=128)
+    source_document_name: str = Field(..., max_length=255)
+    source_drive_file_id: Optional[str] = Field(None, max_length=255)
+    source_url: str = Field(..., min_length=1, max_length=1024)
 
 
 class FactUpdate(BaseModel):

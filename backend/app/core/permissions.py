@@ -10,6 +10,7 @@ ROLE_PERMISSIONS: Dict[str, Dict[str, bool]] = {
         "canApproveFacts": True,
         "canSyncDrive": True,
         "canManageSettings": True,
+        "canManageUsers": True,
     },
     "reviewer": {
         "canEditMetadata": True,
@@ -18,6 +19,7 @@ ROLE_PERMISSIONS: Dict[str, Dict[str, bool]] = {
         "canApproveFacts": True,
         "canSyncDrive": False,
         "canManageSettings": False,
+        "canManageUsers": False,
     },
     "editor": {
         "canEditMetadata": True,
@@ -26,6 +28,7 @@ ROLE_PERMISSIONS: Dict[str, Dict[str, bool]] = {
         "canApproveFacts": False,
         "canSyncDrive": True,
         "canManageSettings": False,
+        "canManageUsers": False,
     },
     "viewer": {
         "canEditMetadata": False,
@@ -34,6 +37,7 @@ ROLE_PERMISSIONS: Dict[str, Dict[str, bool]] = {
         "canApproveFacts": False,
         "canSyncDrive": False,
         "canManageSettings": False,
+        "canManageUsers": False,
     },
 }
 

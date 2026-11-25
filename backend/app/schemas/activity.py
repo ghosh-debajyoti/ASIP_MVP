@@ -1,9 +1,12 @@
 from typing import Optional, List
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class ActivityLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
+    user_id: Optional[str] = None
     user_name: str
     user_role: str
     action: str
@@ -13,9 +16,6 @@ class ActivityLogResponse(BaseModel):
     entity_title: str
     timestamp: str
     details: Optional[str] = None
-
-    class Config:
-        from_attributes = True
 
 
 class ActivityListResponse(BaseModel):

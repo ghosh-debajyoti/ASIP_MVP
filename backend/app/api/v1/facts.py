@@ -55,7 +55,7 @@ def get_fact_details(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves full fact record, source document traceability, and change version history."""
-    return FactsService.get_fact_by_id(db, fact_id)
+    return FactsService.get_fact_by_id(db, fact_id, user=current_user)
 
 
 @router.post("", response_model=FactItemResponse, status_code=status.HTTP_201_CREATED)

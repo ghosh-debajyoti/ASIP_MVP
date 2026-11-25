@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, BigInteger, Text, DateTime, JSON, Index, Boolean, ForeignKey
+from sqlalchemy import Column, String, BigInteger, Integer, Text, DateTime, JSON, Index, Boolean, ForeignKey
 from sqlalchemy.orm import relationship
 from app.database.base import Base
 
@@ -38,6 +38,14 @@ class Media(Base):
     credit_requirements = Column(Text, nullable=True)
     consent_status = Column(Text, nullable=True)
     review_status = Column(String(32), index=True, nullable=False, default="pending")  # pending, verified
+    ai_analysis_status = Column(String(32), index=True, nullable=False, default="not_analyzed")  # not_analyzed, completed, uncertain, failed
+    ai_model = Column(String(128), nullable=True)
+    ai_processing_ms = Column(Integer, nullable=True)
+    ai_image_hash = Column(String(64), index=True, nullable=True)
+    ai_analyzed_at = Column(DateTime(timezone=True), nullable=True)
+    ai_error_message = Column(Text, nullable=True)
+    ai_categories = Column(JSON, default=list, nullable=False)
+    ai_wildlife_metadata = Column(JSON, nullable=True)
     source_created_at = Column(DateTime(timezone=True), nullable=True)
     source_modified_at = Column(DateTime(timezone=True), nullable=True)
     last_synced_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
@@ -54,4 +62,7 @@ class Media(Base):
 
     __table_args__ = (
         Index("ix_media_search_composite", "species_common", "location", "photographer"),
+        Index("ix_media_scope_status", "owner_user_id", "is_shared", "review_status"),
+        Index("ix_media_type_status", "media_type", "review_status"),
+        Index("ix_media_created_at", "created_at"),
     )

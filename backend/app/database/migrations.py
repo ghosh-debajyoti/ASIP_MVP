@@ -27,6 +27,12 @@ def run_schema_migrations(engine: Engine):
                         conn.exec_driver_sql("ALTER TABLE users ADD COLUMN activation_token_expires TIMESTAMP")
                     if "is_activated" not in user_cols:
                         conn.exec_driver_sql("ALTER TABLE users ADD COLUMN is_activated BOOLEAN DEFAULT 1")
+                    if "firebase_uid" not in user_cols:
+                        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN firebase_uid VARCHAR(128)")
+                    if "email_verified" not in user_cols:
+                        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN email_verified BOOLEAN DEFAULT 0")
+                    if "last_login" not in user_cols:
+                        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN last_login TIMESTAMP")
 
                 # Inspect media table
                 res_media = conn.exec_driver_sql("PRAGMA table_info(media)").fetchall()
@@ -47,6 +53,9 @@ def run_schema_migrations(engine: Engine):
                 conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS activation_token VARCHAR(255)")
                 conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS activation_token_expires TIMESTAMP WITH TIME ZONE")
                 conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_activated BOOLEAN DEFAULT TRUE")
+                conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS firebase_uid VARCHAR(128)")
+                conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE")
+                conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login TIMESTAMP WITH TIME ZONE")
 
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS owner_user_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS drive_connection_id VARCHAR(64)")

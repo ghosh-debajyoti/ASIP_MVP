@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Image, BookOpen, ExternalLink, X, ArrowRight } from 'lucide-react'
-import { mediaService } from '../../services/media.service'
-import { factsService } from '../../services/facts.service'
+import { Search, Image as ImageIcon, BookOpen, X, ArrowRight, AlertCircle } from 'lucide-react'
+import { searchService } from '../../services/search.service'
 import { MediaItem } from '../../types/media'
 import { FactItem } from '../../types/facts'
 import { Badge } from '../ui/Badge'
@@ -17,17 +16,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   const [mediaResults, setMediaResults] = useState<MediaItem[]>([])
   const [factsResults, setFactsResults] = useState<FactItem[]>([])
   const [loading, setLoading] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [retryTick, setRetryTick] = useState(0)
   const navigate = useNavigate()
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        if (isOpen) onClose()
-        else {
-          // Open handled by parent or shortcut
-        }
-      }
       if (e.key === 'Escape' && isOpen) {
         onClose()
       }
@@ -36,33 +30,33 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [isOpen, onClose])
 
-  // Debounced search across Media and Facts
   useEffect(() => {
     if (!query.trim()) {
       setMediaResults([])
       setFactsResults([])
+      setSearchError(null)
       setLoading(false)
       return
     }
 
     setLoading(true)
+    setSearchError(null)
     const timer = setTimeout(async () => {
       try {
-        const [mRes, fRes] = await Promise.all([
-          mediaService.getMedia({ search: query, pageSize: 4 }),
-          factsService.getFacts({ search: query, pageSize: 4 }),
-        ])
-        setMediaResults(mRes.items)
-        setFactsResults(fRes.items)
-      } catch (e) {
-        console.error('Global search error', e)
+        const res = await searchService.globalSearch(query, 6)
+        setMediaResults(res.media || [])
+        setFactsResults(res.facts || [])
+      } catch (e: any) {
+        setSearchError(e?.message || 'Unable to execute archive search.')
+        setMediaResults([])
+        setFactsResults([])
       } finally {
         setLoading(false)
       }
-    }, 200)
+    }, 220)
 
     return () => clearTimeout(timer)
-  }, [query])
+  }, [query, retryTick])
 
   if (!isOpen) return null
 
@@ -71,94 +65,90 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
     navigate(`/media/${id}`)
   }
 
-  const handleSelectFact = (id: string) => {
-    onClose()
-    navigate(`/facts/${id}`)
-  }
-
   const handleBrowseAllMedia = () => {
     onClose()
     navigate(`/media?search=${encodeURIComponent(query)}`)
   }
 
-  const handleBrowseAllFacts = () => {
-    onClose()
-    navigate(`/facts?search=${encodeURIComponent(query)}`)
-  }
-
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center p-4 sm:p-6 sm:pt-20 overflow-y-auto">
-      {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-cws-navy-950/60 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Search Container */}
       <div
-        className="relative w-full max-w-2xl bg-white rounded-2xl shadow-elevated border border-cws-border overflow-hidden z-10"
+        className="relative w-full max-w-2xl bg-white rounded-2xl shadow-elevated border border-slate-200 overflow-hidden z-10"
         role="dialog"
         aria-modal="true"
       >
-        {/* Search Input Bar */}
-        <div className="p-4 border-b border-cws-border flex items-center gap-3 bg-slate-50/50">
-          <Search className="w-5 h-5 text-cws-navy shrink-0" />
+        <div className="p-4 border-b border-slate-200 flex items-center gap-3 bg-slate-50/70">
+          <Search className="w-5 h-5 text-slate-500 shrink-0" />
           <input
             type="text"
             autoFocus
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search wildlife photos, videos, species, locations or institutional facts..."
-            className="w-full bg-transparent text-sm sm:text-base text-cws-text-primary placeholder:text-slate-400 focus:outline-none"
+            placeholder="Search indexed media, species, habitats, categories, or keywords..."
+            className="w-full bg-transparent text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           {query && (
             <button
               onClick={() => setQuery('')}
               className="p-1 rounded text-slate-400 hover:text-slate-600"
+              aria-label="Clear search"
             >
               <X className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        {/* Results Area */}
         <div className="max-h-[60vh] overflow-y-auto p-4 space-y-5">
           {loading ? (
             <div className="py-12 text-center text-sm text-slate-400">
-              Searching CWS archive and institutional records...
+              Searching CWS SMART ARCHIVE...
+            </div>
+          ) : searchError ? (
+            <div className="py-8 text-center space-y-2">
+              <div className="inline-flex items-center gap-1.5 text-sm font-medium text-rose-700">
+                <AlertCircle className="w-4 h-4" />
+                <span>{searchError}</span>
+              </div>
+              <div>
+                <button
+                  onClick={() => setRetryTick(t => t + 1)}
+                  className="text-xs font-semibold text-cws-navy underline hover:text-cws-green"
+                >
+                  Retry Search
+                </button>
+              </div>
             </div>
           ) : query.trim() === '' ? (
-            <div className="py-8 text-center">
-              <p className="text-sm text-cws-text-secondary">
-                Type keywords like <span className="font-semibold text-cws-navy">"Elephant"</span>,{' '}
-                <span className="font-semibold text-cws-navy">"Tiger"</span>,{' '}
-                <span className="font-semibold text-cws-navy">"Wild Seve"</span>, or{' '}
-                <span className="font-semibold text-cws-navy">"Bandipur"</span>
-              </p>
+            <div className="py-8 text-center text-xs text-slate-500">
+              Enter keywords, species names, habitats, or natural-language queries to search the archive.
             </div>
           ) : mediaResults.length === 0 && factsResults.length === 0 ? (
             <div className="py-10 text-center space-y-1">
-              <p className="text-sm font-semibold text-cws-text-primary">No results found for "{query}"</p>
-              <p className="text-xs text-cws-text-secondary">
-                Try searching by common species name, reserve location, or CWS programme title.
+              <p className="text-sm font-semibold text-slate-800">No results found for "{query}"</p>
+              <p className="text-xs text-slate-500">
+                Try broader terms or clear filters in the Media Library.
               </p>
             </div>
           ) : (
             <>
-              {/* Media Results Section */}
               {mediaResults.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-bold text-cws-text-muted uppercase tracking-wider px-1">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-500 uppercase tracking-wider px-1">
                     <span className="flex items-center gap-1.5">
-                      <Image className="w-3.5 h-3.5 text-cws-green" />
-                      Wildlife Media Records ({mediaResults.length})
+                      <ImageIcon className="w-3.5 h-3.5 text-cws-green" />
+                      Media Records ({mediaResults.length})
                     </span>
                     <button
                       onClick={handleBrowseAllMedia}
-                      className="text-cws-green hover:underline flex items-center gap-1 capitalize font-medium"
+                      className="text-cws-navy hover:underline flex items-center gap-1 capitalize font-medium"
                     >
-                      View all media <ArrowRight className="w-3 h-3" />
+                      View in Media Library <ArrowRight className="w-3 h-3" />
                     </button>
                   </div>
                   <div className="space-y-1">
@@ -166,7 +156,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                       <div
                         key={item.id}
                         onClick={() => handleSelectMedia(item.id)}
-                        className="p-2.5 rounded-xl hover:bg-slate-50 border border-transparent hover:border-cws-border cursor-pointer transition-all flex items-center justify-between gap-3 group"
+                        className="p-2.5 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 cursor-pointer transition-all flex items-center justify-between gap-3 group"
                       >
                         <div className="flex items-center gap-3 overflow-hidden">
                           <img
@@ -175,10 +165,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                             className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
                           />
                           <div className="truncate">
-                            <div className="text-sm font-semibold text-cws-text-primary group-hover:text-cws-navy truncate">
+                            <div className="text-sm font-semibold text-slate-900 group-hover:text-cws-navy truncate">
                               {item.species_common || item.file_name}
                             </div>
-                            <div className="text-xs text-cws-text-secondary truncate">
+                            <div className="text-xs text-slate-500 truncate">
                               {item.location || 'Location not specified'} • {item.media_type}
                             </div>
                           </div>
@@ -195,50 +185,30 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                 </div>
               )}
 
-              {/* Facts Results Section */}
               {factsResults.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-cws-borderSubtle">
-                  <div className="flex items-center justify-between text-xs font-bold text-cws-text-muted uppercase tracking-wider px-1">
-                    <span className="flex items-center gap-1.5">
-                      <BookOpen className="w-3.5 h-3.5 text-cws-navy" />
-                      Approved Facts & Statistics ({factsResults.length})
-                    </span>
-                    <button
-                      onClick={handleBrowseAllFacts}
-                      className="text-cws-navy hover:underline flex items-center gap-1 capitalize font-medium"
-                    >
-                      View all facts <ArrowRight className="w-3 h-3" />
-                    </button>
+                <div className="space-y-2 pt-3 border-t border-slate-100">
+                  <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider px-1 flex items-center gap-1.5">
+                    <BookOpen className="w-3.5 h-3.5 text-cws-navy" />
+                    Related Institutional Facts ({factsResults.length})
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     {factsResults.map(fact => (
                       <div
                         key={fact.id}
-                        onClick={() => handleSelectFact(fact.id)}
-                        className="p-3 rounded-xl hover:bg-slate-50 border border-transparent hover:border-cws-border cursor-pointer transition-all space-y-1 group"
+                        className="p-3 rounded-xl bg-slate-50/70 border border-slate-100 space-y-1"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <h4 className="text-sm font-semibold text-cws-text-primary group-hover:text-cws-navy">
-                            {fact.title}
-                          </h4>
+                          <h4 className="text-sm font-semibold text-slate-900">{fact.title}</h4>
                           <Badge
-                            variant={
-                              fact.approval_status === 'approved'
-                                ? 'success'
-                                : fact.approval_status === 'pending'
-                                ? 'warning'
-                                : 'neutral'
-                            }
+                            variant={fact.approval_status === 'approved' ? 'success' : 'neutral'}
                             size="sm"
                           >
                             {fact.approval_status}
                           </Badge>
                         </div>
-                        <p className="text-xs text-cws-text-secondary line-clamp-2">
-                          {fact.fact_value}
-                        </p>
-                        <div className="text-[11px] text-cws-text-muted">
-                          Period: {fact.reporting_period} • Source: {fact.source_document_name}
+                        <p className="text-xs text-slate-600 line-clamp-2">{fact.fact_value}</p>
+                        <div className="text-[11px] text-slate-400">
+                          {fact.reporting_period} • Source: {fact.source_document_name}
                         </div>
                       </div>
                     ))}
@@ -249,16 +219,13 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
           )}
         </div>
 
-        {/* Footer */}
-        <div className="p-3 bg-slate-50 border-t border-cws-border text-xs text-cws-text-secondary flex items-center justify-between">
+        <div className="p-3 bg-slate-50 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span>Press</span>
             <kbd className="px-1.5 py-0.5 bg-white border border-slate-200 rounded text-[10px]">Esc</kbd>
             <span>to close</span>
           </div>
-          <span className="text-[11px] text-slate-400">
-            Centre for Wildlife Studies Media Layer
-          </span>
+          <span className="text-[11px] text-slate-400">Centre for Wildlife Studies</span>
         </div>
       </div>
     </div>

@@ -19,8 +19,17 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
-def run_migrations_offline() -> None:
+def _resolve_db_url() -> str:
     url = settings.DATABASE_URL
+    if url.startswith("sqlite:///./"):
+        base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        rel_path = url[len("sqlite:///./"):]
+        return f"sqlite:///{os.path.join(base_dir, rel_path)}"
+    return url
+
+
+def run_migrations_offline() -> None:
+    url = _resolve_db_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -34,7 +43,7 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     configuration = config.get_section(config.config_ini_section) or {}
-    configuration["sqlalchemy.url"] = settings.DATABASE_URL
+    configuration["sqlalchemy.url"] = _resolve_db_url()
 
     connectable = engine_from_config(
         configuration,

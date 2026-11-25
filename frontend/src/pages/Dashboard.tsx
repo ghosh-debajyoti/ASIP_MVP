@@ -1,323 +1,442 @@
-import React from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import React, { useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Image,
-  Video,
-  CheckSquare,
-  BookOpen,
+  Image as ImageIcon,
+  Sparkles,
   Clock,
+  CheckCircle2,
   ArrowRight,
-  Search,
-  RefreshCw,
-  FolderSync,
-  Compass,
-  FileCheck,
+  Lock,
+  Activity,
+  BarChart3,
+  Cpu,
 } from 'lucide-react'
 import { dashboardService } from '../services/dashboard.service'
+import { mediaService } from '../services/media.service'
+import { activityService } from '../services/activity.service'
+import { useAuth } from '../context/AuthContext'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
-import { FactStatusBadge } from '../components/facts/FactStatusBadge'
+import { Alert } from '../components/ui/Alert'
 import { Skeleton } from '../components/ui/Skeleton'
 
 export const Dashboard: React.FC = () => {
-  const navigate = useNavigate()
+  const { isAuthenticated, isAuthLoading } = useAuth()
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    isError: statsError,
+    error: statsErrObj,
+    refetch: refetchStats,
+  } = useQuery({
     queryKey: ['dashboardStats'],
     queryFn: () => dashboardService.getStats(),
+    enabled: isAuthenticated,
   })
 
-  const { data: recentMedia, isLoading: mediaLoading } = useQuery({
+  const {
+    data: recentMedia,
+    isLoading: recentLoading,
+    isError: recentError,
+    refetch: refetchRecent,
+  } = useQuery({
     queryKey: ['recentMedia'],
     queryFn: () => dashboardService.getRecentMedia(4),
+    enabled: isAuthenticated,
   })
 
-  const { data: recentFacts, isLoading: factsLoading } = useQuery({
-    queryKey: ['recentFacts'],
-    queryFn: () => dashboardService.getRecentFacts(3),
+  const { data: mediaSample, isLoading: sampleLoading } = useQuery({
+    queryKey: ['dashboardMediaSample'],
+    queryFn: () => mediaService.getMedia({ page: 1, pageSize: 100 }),
+    enabled: isAuthenticated,
   })
+
+  const { data: recentActivity, isLoading: activityLoading } = useQuery({
+    queryKey: ['dashboardRecentActivity'],
+    queryFn: () => activityService.getActivity({ pageSize: 5 }),
+    enabled: isAuthenticated,
+  })
+
+  const derivedMetrics = useMemo(() => {
+    const items = mediaSample?.items || []
+    let aiClassified = 0
+    let completed = 0
+    let uncertain = 0
+    let failed = 0
+    let notAnalyzed = 0
+    const categoryCounts: Record<string, number> = {}
+
+    for (const item of items) {
+      if (item.ai_analysis_status === 'completed') {
+        completed += 1
+        aiClassified += 1
+      } else if (item.ai_analysis_status === 'uncertain') {
+        uncertain += 1
+        aiClassified += 1
+      } else if (item.ai_analysis_status === 'failed') {
+        failed += 1
+      } else {
+        notAnalyzed += 1
+      }
+
+      for (const cat of item.ai_categories || []) {
+        categoryCounts[cat.name] = (categoryCounts[cat.name] || 0) + 1
+      }
+    }
+
+    const sortedCategories = Object.entries(categoryCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+
+    return {
+      aiClassified,
+      completed,
+      uncertain,
+      failed,
+      notAnalyzed,
+      sortedCategories,
+      sampleTotal: items.length,
+    }
+  }, [mediaSample])
+
+  if (isAuthLoading) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-9 w-64" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map(n => (
+            <Skeleton key={n} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Skeleton className="h-72 rounded-2xl" />
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-lg mx-auto my-12 space-y-4 shadow-subtle">
+        <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center mx-auto text-slate-600">
+          <Lock className="w-5 h-5" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold text-slate-900">Sign in to view Archive Overview</h2>
+          <p className="text-sm text-slate-500">
+            Dashboard metrics reflect live records from your authenticated workspace.
+          </p>
+        </div>
+        <Link
+          to="/profile"
+          className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
+        >
+          Go to Profile & Sign In
+        </Link>
+      </div>
+    )
+  }
 
   const statCards = [
     {
-      label: 'Indexed Media',
-      value: stats?.total_media,
-      subtext: `${stats?.photographs ?? 0} photos • ${stats?.videos ?? 0} videos`,
-      icon: <Image className="w-5 h-5 text-cws-navy" />,
-      color: 'bg-cws-navy-50 text-cws-navy border-cws-navy-200',
-      link: '/media',
+      label: 'Total Indexed Media',
+      value: stats?.total_media ?? 0,
+      subtext: `${stats?.photographs ?? 0} images • ${stats?.videos ?? 0} videos`,
+      icon: ImageIcon,
     },
     {
-      label: 'Pending Reviews',
-      value: stats?.pending_reviews,
-      subtext: 'AI label suggestions awaiting review',
-      icon: <Clock className="w-5 h-5 text-amber-600" />,
-      color: 'bg-amber-50 text-amber-900 border-amber-200',
-      link: '/ai-review',
+      label: 'AI-Classified Images',
+      value: derivedMetrics.aiClassified,
+      subtext:
+        derivedMetrics.sampleTotal > 0
+          ? `Out of ${derivedMetrics.sampleTotal} loaded assets`
+          : 'No analyzed records yet',
+      icon: Sparkles,
     },
     {
-      label: 'Approved Facts',
-      value: stats?.approved_facts,
-      subtext: 'Verified institutional statistics',
-      icon: <FileCheck className="w-5 h-5 text-emerald-600" />,
-      color: 'bg-emerald-50 text-emerald-900 border-emerald-200',
-      link: '/facts?approvalStatus=approved',
+      label: 'Pending AI Review',
+      value: stats?.pending_reviews ?? 0,
+      subtext: 'Items awaiting tag verification',
+      icon: Clock,
     },
     {
-      label: 'Facts Awaiting Approval',
-      value: stats?.facts_awaiting_approval,
-      subtext: `${stats?.outdated_facts ?? 0} outdated items flagged`,
-      icon: <BookOpen className="w-5 h-5 text-cws-green" />,
-      color: 'bg-cws-green-50 text-cws-green border-cws-green-200',
-      link: '/facts?approvalStatus=pending',
+      label: 'Verified Media',
+      value: Math.max(0, (stats?.total_media ?? 0) - (stats?.pending_reviews ?? 0)),
+      subtext: 'All suggested tags resolved',
+      icon: CheckCircle2,
     },
   ]
 
   return (
     <div className="space-y-8">
-      {/* Welcome Section */}
-      <div className="bg-gradient-to-r from-cws-navy to-cws-navy-900 rounded-2xl p-6 sm:p-8 text-white shadow-elevated relative overflow-hidden">
-        <div className="relative z-10 max-w-2xl space-y-3">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/10 text-cws-yellow text-xs font-semibold backdrop-blur-sm border border-white/10">
-            <Compass className="w-3.5 h-3.5" />
-            <span>Centre for Wildlife Studies Media Layer</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            Welcome to CWS SMART ARCHIVE
-          </h1>
-          <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-            Intelligent discovery over CWS's Google Drive archive. Search wildlife photographs,
-            verify AI metadata, and access verified institutional statistics.
+      {/* Clean Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Live overview of indexed media assets, AI classification coverage, and processing activity.
           </p>
-
-          {/* Quick Action Buttons */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Button
-              variant="accent"
-              onClick={() => navigate('/media')}
-              leftIcon={<Image className="w-4 h-4" />}
-            >
-              Search Media Library
-            </Button>
-            <Button
-              variant="outline"
-              className="bg-white/10 text-white border-white/20 hover:bg-white/20"
-              onClick={() => navigate('/facts')}
-              leftIcon={<BookOpen className="w-4 h-4" />}
-            >
-              Browse Approved Facts
-            </Button>
-            <Button
-              variant="outline"
-              className="bg-white/10 text-white border-white/20 hover:bg-white/20"
-              onClick={() => navigate('/ai-review')}
-              leftIcon={<CheckSquare className="w-4 h-4" />}
-            >
-              Review AI Tags
-            </Button>
-          </div>
         </div>
 
-        {/* Decorative backdrop graphics */}
-        <div className="absolute right-0 bottom-0 opacity-10 translate-x-8 translate-y-8 pointer-events-none hidden md:block">
-          <svg width="340" height="340" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M4 18L12 6L20 18H4Z" />
-          </svg>
-        </div>
+        <Link
+          to="/media"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors self-start sm:self-auto"
+        >
+          <span>Browse Media Library</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </Link>
       </div>
 
-      {/* Live Statistics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((card, i) => (
-          <Link key={i} to={card.link} className="block group">
-            <Card hoverable className="p-5 h-full flex flex-col justify-between">
-              <div className="flex items-start justify-between">
-                <span className="text-xs font-semibold text-cws-text-secondary uppercase tracking-wider">
-                  {card.label}
-                </span>
-                <div className={`p-2 rounded-lg border ${card.color}`}>{card.icon}</div>
-              </div>
+      {/* Error State */}
+      {(statsError || recentError) && (
+        <Alert variant="error" title="Unable to load dashboard metrics">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>
+              {(statsErrObj as Error)?.message || 'Failed to retrieve live statistics from the backend API.'}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                refetchStats()
+                refetchRecent()
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
-              <div className="mt-4">
-                {statsLoading ? (
-                  <Skeleton className="h-8 w-16 mb-2" />
+      {/* Primary KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {statCards.map(card => {
+          const Icon = card.icon
+          return (
+            <Card key={card.label} className="p-5">
+              <div className="flex items-start justify-between">
+                <span className="text-xs font-medium text-slate-500">{card.label}</span>
+                <div className="p-2 rounded-xl bg-slate-100 text-slate-700">
+                  <Icon className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-3">
+                {statsLoading || sampleLoading ? (
+                  <Skeleton className="h-8 w-16 mb-1.5" />
                 ) : (
-                  <div className="text-3xl font-extrabold text-cws-navy tracking-tight">
-                    {card.value ?? 0}
+                  <div className="text-2xl font-bold text-slate-900 tracking-tight">
+                    {card.value}
                   </div>
                 )}
-                <div className="text-xs text-cws-text-muted mt-1 font-medium">
-                  {card.subtext}
-                </div>
+                <p className="text-xs text-slate-400 mt-1">{card.subtext}</p>
               </div>
             </Card>
-          </Link>
-        ))}
+          )
+        })}
       </div>
 
-      {/* Main Grid: Recently Indexed Media & Recently Updated Facts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Left Column (2 cols): Recently Indexed Media */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-cws-navy">Recently Indexed Media</h2>
-              <p className="text-xs text-cws-text-secondary">
-                Latest photographs and video captures linked to Google Drive
-              </p>
+      {/* Middle Row: Category Distribution & AI Processing Status */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-slate-500" />
+              <CardTitle>Category Distribution</CardTitle>
             </div>
-            <Link
-              to="/media"
-              className="text-xs font-semibold text-cws-green hover:underline flex items-center gap-1"
-            >
-              <span>Explore all media</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {mediaLoading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[1, 2, 3, 4].map(n => (
-                <Skeleton key={n} className="h-64 rounded-xl" />
-              ))}
-            </div>
-          ) : recentMedia && recentMedia.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {recentMedia.map(item => (
-                <div
-                  key={item.id}
-                  className="bg-white rounded-xl border border-cws-border overflow-hidden hover:shadow-card hover:border-cws-navy-300 transition-all flex flex-col group"
-                >
-                  <div className="relative aspect-16/10 bg-slate-100 overflow-hidden">
-                    <img
-                      src={item.thumbnail_url}
-                      alt={item.file_name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-cws-navy-950/75 text-white text-[10px] font-medium flex items-center gap-1">
-                      {item.media_type === 'video' ? (
-                        <>
-                          <Video className="w-3 h-3 text-cws-yellow" /> Video
-                        </>
-                      ) : (
-                        <>
-                          <Image className="w-3 h-3 text-emerald-300" /> Photo
-                        </>
-                      )}
-                    </div>
-                  </div>
-                  <div className="p-4 flex-1 flex flex-col justify-between space-y-2">
-                    <div>
-                      <h4 className="text-sm font-semibold text-cws-navy line-clamp-1 group-hover:text-cws-green transition-colors">
-                        <Link to={`/media/${item.id}`}>{item.species_common || item.file_name}</Link>
-                      </h4>
-                      <p className="text-xs text-cws-text-secondary line-clamp-1 mt-0.5">
-                        {item.location || 'Location not specified'}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-between pt-2 border-t border-cws-borderSubtle text-xs text-cws-text-muted">
-                      <span>{item.capture_date || 'Date not recorded'}</span>
-                      <Link
-                        to={`/media/${item.id}`}
-                        className="font-semibold text-cws-navy hover:text-cws-green"
-                      >
-                        Inspect
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="p-8 text-center bg-white rounded-xl border border-cws-border text-sm text-slate-400">
-              No media indexed yet. Trigger a Google Drive sync.
-            </div>
-          )}
-        </div>
-
-        {/* Right Column (1 col): Recently Updated Approved Facts & Queue */}
-        <div className="space-y-6">
-          {/* Recent Facts */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-cws-navy">Approved Facts</h2>
-                <p className="text-xs text-cws-text-secondary">Source-linked statistics</p>
-              </div>
-              <Link
-                to="/facts"
-                className="text-xs font-semibold text-cws-green hover:underline flex items-center gap-1"
-              >
-                <span>All facts</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
-            {factsLoading ? (
+            <span className="text-xs text-slate-400">From AI classifications</span>
+          </CardHeader>
+          <CardContent>
+            {sampleLoading ? (
               <div className="space-y-3">
-                {[1, 2, 3].map(n => (
-                  <Skeleton key={n} className="h-24 rounded-xl" />
+                {[1, 2, 3].map(i => (
+                  <Skeleton key={i} className="h-6 rounded-lg" />
                 ))}
               </div>
-            ) : recentFacts && recentFacts.length > 0 ? (
-              <div className="space-y-3">
-                {recentFacts.map(fact => (
-                  <div
-                    key={fact.id}
-                    className="p-4 rounded-xl bg-white border border-cws-border hover:shadow-subtle hover:border-cws-navy-300 transition-all space-y-2 group"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <Badge variant="info" size="sm">
-                        {fact.category}
-                      </Badge>
-                      <FactStatusBadge status={fact.approval_status} size="sm" />
-                    </div>
-                    <h4 className="text-xs font-bold text-cws-navy group-hover:text-cws-green transition-colors leading-snug">
-                      <Link to={`/facts/${fact.id}`}>{fact.title}</Link>
-                    </h4>
-                    <p className="text-xs text-cws-text-secondary line-clamp-2 leading-relaxed">
-                      {fact.fact_value}
-                    </p>
-                    <div className="text-[11px] text-cws-text-muted pt-1 border-t border-cws-borderSubtle flex items-center justify-between">
-                      <span className="truncate max-w-[180px]">{fact.reporting_period}</span>
-                      <Link
-                        to={`/facts/${fact.id}`}
-                        className="font-medium text-cws-navy hover:underline"
-                      >
-                        Verify
-                      </Link>
-                    </div>
-                  </div>
-                ))}
+            ) : derivedMetrics.sortedCategories.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No AI classification categories recorded yet.
               </div>
             ) : (
-              <div className="p-6 text-center bg-white rounded-xl border border-cws-border text-sm text-slate-400">
-                No institutional facts recorded.
+              <div className="space-y-3">
+                {derivedMetrics.sortedCategories.map(([name, count]) => {
+                  const pct = Math.round((count / Math.max(1, derivedMetrics.sampleTotal)) * 100)
+                  return (
+                    <div key={name} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-800">{name}</span>
+                        <span className="text-slate-500">
+                          {count} asset{count === 1 ? '' : 's'} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full bg-cws-navy rounded-full transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             )}
-          </div>
+          </CardContent>
+        </Card>
 
-          {/* Pending Queue Highlight */}
-          <div className="p-5 rounded-xl bg-cws-green-50 border border-cws-green-200 space-y-3">
-            <div className="flex items-center gap-2 text-cws-green-900 font-bold text-sm">
-              <CheckSquare className="w-4 h-4 text-cws-green" />
-              <span>Pending Reviews Queue</span>
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-slate-500" />
+              <CardTitle>AI Processing Status</CardTitle>
             </div>
-            <p className="text-xs text-cws-green-800 leading-relaxed">
-              You have <strong>{stats?.pending_reviews ?? 0} media records</strong> with unverified
-              AI label detections awaiting reviewer confirmation.
-            </p>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => navigate('/ai-review')}
-              className="w-full"
-            >
-              Open AI Tag Review Queue
-            </Button>
-          </div>
+            <span className="text-xs text-slate-400">Indexed media states</span>
+          </CardHeader>
+          <CardContent>
+            {sampleLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3, 4].map(i => (
+                  <Skeleton key={i} className="h-8 rounded-lg" />
+                ))}
+              </div>
+            ) : derivedMetrics.sampleTotal === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No indexed media available for AI processing summary.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
+                  <div className="text-xs text-emerald-700 font-medium">Completed</div>
+                  <div className="text-xl font-bold text-emerald-900 mt-1">
+                    {derivedMetrics.completed}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/80">
+                  <div className="text-xs text-amber-700 font-medium">Uncertain</div>
+                  <div className="text-xl font-bold text-amber-900 mt-1">
+                    {derivedMetrics.uncertain}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-xs text-slate-600 font-medium">Not Analyzed</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">
+                    {derivedMetrics.notAnalyzed}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/80">
+                  <div className="text-xs text-rose-700 font-medium">Failed</div>
+                  <div className="text-xl font-bold text-rose-900 mt-1">
+                    {derivedMetrics.failed}
+                  </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Bottom Row: Recent Media Additions & Recent Processing Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2">
+          <Card>
+            <CardHeader className="flex items-center justify-between">
+              <CardTitle>Recent Media Additions</CardTitle>
+              <Link to="/media" className="text-xs font-semibold text-cws-navy hover:underline">
+                View all
+              </Link>
+            </CardHeader>
+            <CardContent>
+              {recentLoading ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {[1, 2].map(n => (
+                    <Skeleton key={n} className="h-44 rounded-xl" />
+                  ))}
+                </div>
+              ) : !recentMedia || recentMedia.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  No media has been indexed yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {recentMedia.map(item => (
+                    <Link
+                      key={item.id}
+                      to={`/media/${item.id}`}
+                      className="group rounded-xl border border-slate-200 overflow-hidden hover:border-slate-300 hover:shadow-card transition-all bg-white"
+                    >
+                      <div className="aspect-16/10 bg-slate-100 overflow-hidden">
+                        <img
+                          src={item.thumbnail_url}
+                          alt={item.file_name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                      <div className="p-3 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {item.species_common || item.file_name}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {item.capture_date || 'Date not recorded'}
+                          </div>
+                        </div>
+                        <Badge
+                          variant={item.review_status === 'verified' ? 'success' : 'warning'}
+                          size="sm"
+                        >
+                          {item.review_status}
+                        </Badge>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
+
+        <Card>
+          <CardHeader className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Activity className="w-4 h-4 text-slate-500" />
+              <CardTitle>Recent Activity</CardTitle>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {activityLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map(n => (
+                  <Skeleton key={n} className="h-10 rounded-lg" />
+                ))}
+              </div>
+            ) : !recentActivity || recentActivity.items.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                No recent processing activity recorded.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {recentActivity.items.map(act => (
+                  <div
+                    key={act.id}
+                    className="pb-3 border-b last:border-b-0 border-slate-100 last:pb-0 space-y-0.5"
+                  >
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      {act.action_label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {act.entity_title} • {act.user_name}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {act.timestamp ? act.timestamp.replace('T', ' ').slice(0, 16) : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   )

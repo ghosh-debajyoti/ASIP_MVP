@@ -6,7 +6,6 @@ import { Select } from '../ui/Select'
 import { Button } from '../ui/Button'
 import { useToast } from '../../context/ToastContext'
 import { mediaService } from '../../services/media.service'
-import { useAuth } from '../../context/AuthContext'
 
 interface MediaEditModalProps {
   media: MediaItem
@@ -21,7 +20,6 @@ export const MediaEditModal: React.FC<MediaEditModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { user } = useAuth()
   const { showToast } = useToast()
   const [loading, setLoading] = useState(false)
 
@@ -43,7 +41,7 @@ export const MediaEditModal: React.FC<MediaEditModalProps> = ({
     e.preventDefault()
     setLoading(true)
     try {
-      const updated = await mediaService.updateMedia(media.id, formData, user.name)
+      const updated = await mediaService.updateMedia(media.id, formData)
       showToast({
         type: 'success',
         title: 'Metadata Updated',

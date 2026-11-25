@@ -25,7 +25,20 @@ class Settings(BaseSettings):
     # Google Cloud & AI
     GOOGLE_CLOUD_PROJECT: str = ""
     GOOGLE_APPLICATION_CREDENTIALS: str = ""
-    AI_PROVIDER: str = "mock"  # "mock" or "vision"
+    AI_PROVIDER: str = "mock"  # "mock" (explicit dev/test only) or "gemini" / "vision"
+    GEMINI_API_KEY: str = ""
+    AI_MODEL: str = "gemini-2.5-flash"
+    AI_TIMEOUT_SECONDS: float = 30.0
+    AI_MAX_RETRIES: int = 2
+    AI_RETRY_BACKOFF_SECONDS: float = 1.0
+
+    # Firebase Authentication (Admin SDK)
+    FIREBASE_PROJECT_ID: str = ""
+    FIREBASE_SERVICE_ACCOUNT_PATH: str = ""
+    FIREBASE_CLIENT_EMAIL: str = ""
+    FIREBASE_PRIVATE_KEY: str = ""
+    FIREBASE_REQUIRE_VERIFIED_EMAIL: bool = True
+    FIREBASE_CHECK_REVOKED: bool = True
 
     # CORS
     FRONTEND_URL: str = "http://localhost:3000"

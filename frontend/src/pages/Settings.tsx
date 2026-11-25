@@ -1,204 +1,97 @@
 import React, { useState } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { driveService } from '../services/drive.service'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { authService, UserCreatePayload } from '../services/auth.service'
-import { mockStore } from '../mocks/mockStore'
-import { useAuth, KNOWN_PERSONAS } from '../context/AuthContext'
+import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { UserRole, User } from '../types/user'
-import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '../components/ui/Card'
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardContent,
+  CardDescription,
+} from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { Alert } from '../components/ui/Alert'
+import { Skeleton } from '../components/ui/Skeleton'
 import {
-  Cloud,
-  RefreshCw,
-  FolderCheck,
-  Shield,
-  RotateCcw,
-  CheckCircle2,
-  HardDrive,
-  Info,
-  Layers,
-  Key,
   Server,
-  ExternalLink,
+  Cloud,
   Users,
   UserPlus,
-  Lock,
-  ShieldCheck,
-  Check,
-  Mail,
-  Building,
+  RefreshCw,
+  CheckCircle2,
+  Cpu,
+  Sliders,
+  X,
 } from 'lucide-react'
 
 export const Settings: React.FC = () => {
-  const { user, permissions, setRole, switchUserPersona } = useAuth()
+  const { user, permissions, isAuthenticated } = useAuth()
   const { showToast } = useToast()
   const queryClient = useQueryClient()
-  const [mockMode, setMockModeState] = useState<boolean>(() => mockStore.getMockMode())
-  const [backendHealth, setBackendHealth] = useState<{ status: string; app: string } | null>(null)
-  const [testingHealth, setTestingHealth] = useState(false)
 
-  // Password Change State
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [changingPassword, setChangingPassword] = useState(false)
+  // Client UI preferences (strictly interface display settings, not business data)
+  const [defaultView, setDefaultView] = useState<'grid' | 'list'>(() => {
+    return localStorage.getItem('cws_pref_media_view') === 'list' ? 'list' : 'grid'
+  })
 
-  // New User Creation State
+  // Create user modal state (Admin only — passwords managed by Firebase, never PostgreSQL)
   const [showAddUserModal, setShowAddUserModal] = useState(false)
   const [newFullName, setNewFullName] = useState('')
   const [newEmail, setNewEmail] = useState('')
   const [newRole, setNewRole] = useState<UserRole>('viewer')
   const [newOrg, setNewOrg] = useState('Centre for Wildlife Studies (CWS)')
   const [newTitle, setNewTitle] = useState('')
-  const [newPasswordInit, setNewPasswordInit] = useState('')
   const [creatingUser, setCreatingUser] = useState(false)
-  const [createdActivationUrl, setCreatedActivationUrl] = useState<string | null>(null)
 
-  // Fetch registered users list for User Management
-  const { data: usersData, refetch: refetchUsers } = useQuery({
-    queryKey: ['workspaceUsers'],
-    queryFn: async () => {
-      try {
-        const res = await authService.listUsers()
-        return res?.items && res.items.length > 0 ? res.items : KNOWN_PERSONAS
-      } catch {
-        return KNOWN_PERSONAS
-      }
-    },
+  // Admin-authorized server-verified Firebase account linking modal state
+  const [linkingUser, setLinkingUser] = useState<User | null>(null)
+  const [linkingSaving, setLinkingSaving] = useState(false)
+
+  // Live backend health check
+  const {
+    data: healthData,
+    isLoading: healthLoading,
+    isError: healthError,
+    error: healthErrObj,
+    refetch: refetchHealth,
+  } = useQuery({
+    queryKey: ['backendHealth'],
+    queryFn: () => authService.getHealth(),
   })
 
-  const usersList: User[] = usersData || KNOWN_PERSONAS
+  // Admin workspace users list
+  const isAdmin = isAuthenticated && (user?.role === 'admin' || permissions.canManageSettings)
+  const {
+    data: usersData,
+    isLoading: usersLoading,
+    isError: usersError,
+    error: usersErrObj,
+    refetch: refetchUsers,
+  } = useQuery({
+    queryKey: ['workspaceUsers'],
+    queryFn: () => authService.listUsers(),
+    enabled: Boolean(isAdmin),
+  })
 
-  const handleToggleMockMode = (enabled: boolean) => {
-    mockStore.setMockMode(enabled)
-    setMockModeState(enabled)
-    queryClient.invalidateQueries()
+  const handleSaveViewPref = (mode: 'grid' | 'list') => {
+    setDefaultView(mode)
+    localStorage.setItem('cws_pref_media_view', mode)
     showToast({
-      type: 'info',
-      title: enabled ? 'Demo Mock Store Activated' : 'Live FastAPI Backend Activated',
-      message: enabled
-        ? 'Now using local in-browser demonstration mock dataset.'
-        : 'Now routing all requests to FastAPI backend at /api.',
+      type: 'success',
+      title: 'Preference Saved',
+      message: `Default Media Library layout set to ${mode}.`,
     })
   }
 
-  const checkBackendHealth = async () => {
-    setTestingHealth(true)
-    try {
-      const res = await fetch('/api/health')
-      if (res.ok) {
-        const json = await res.json()
-        setBackendHealth(json)
-        showToast({
-          type: 'success',
-          title: 'FastAPI Backend Connected',
-          message: `${json.app} (${json.environment}) responded successfully.`,
-        })
-      } else {
-        throw new Error(`HTTP ${res.status}`)
-      }
-    } catch {
-      showToast({
-        type: 'error',
-        title: 'Backend Unreachable',
-        message: 'Could not connect to FastAPI server on /api/health. Start backend with uvicorn.',
-      })
-    } finally {
-      setTestingHealth(false)
-    }
-  }
-
-  const { data: syncStatus, isLoading: syncLoading } = useQuery({
-    queryKey: ['driveSyncStatus'],
-    queryFn: () => driveService.getSyncStatus(),
-  })
-
-  const syncMutation = useMutation({
-    mutationFn: () => driveService.triggerSync(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['driveSyncStatus'] })
-      queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
-      queryClient.invalidateQueries({ queryKey: ['media'] })
-      queryClient.invalidateQueries({ queryKey: ['activity'] })
-      showToast({
-        type: 'success',
-        title: 'Google Drive Synchronised',
-        message: 'Scanned CWS archive. Separate metadata index updated.',
-      })
-    },
-  })
-
-  const handleResetData = () => {
-    if (confirm('Reset all demonstration data to default state? Custom edits will be re-seeded.')) {
-      mockStore.resetToDefaults()
-      queryClient.invalidateQueries()
-      showToast({
-        type: 'info',
-        title: 'Demo Data Reset',
-        message: 'All media, facts, and activity records restored to original demonstration baseline.',
-      })
-    }
-  }
-
-  // Handle Password Change Submit
-  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newPassword || newPassword.length < 6) {
-      showToast({
-        type: 'error',
-        title: 'Password Too Short',
-        message: 'New password must be at least 6 characters.',
-      })
-      return
-    }
-    if (newPassword !== confirmPassword) {
-      showToast({
-        type: 'error',
-        title: 'Passwords Do Not Match',
-        message: 'Please ensure new password and confirmation match.',
-      })
-      return
-    }
-
-    setChangingPassword(true)
-    try {
-      const res = await authService.changePassword(currentPassword, newPassword)
-      showToast({
-        type: 'success',
-        title: 'Password Updated',
-        message: res.message || 'Account password changed successfully.',
-      })
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-    } catch (err: any) {
-      showToast({
-        type: 'error',
-        title: 'Password Change Failed',
-        message: err?.message || 'Unable to update password. Please check your current password.',
-      })
-    } finally {
-      setChangingPassword(false)
-    }
-  }
-
-  // Handle User Registration / Invite Submit
   const handleCreateUserSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newFullName.trim() || !newEmail.trim()) {
-      showToast({
-        type: 'error',
-        title: 'Missing Fields',
-        message: 'Please provide full name and valid email address.',
-      })
-      return
-    }
+    if (!newFullName.trim() || !newEmail.trim()) return
 
     setCreatingUser(true)
-    setCreatedActivationUrl(null)
     try {
       const payload: UserCreatePayload = {
         full_name: newFullName.trim(),
@@ -206,285 +99,321 @@ export const Settings: React.FC = () => {
         role: newRole,
         organisation: newOrg.trim(),
         title: newTitle.trim() || undefined,
-        password: newPasswordInit.trim() || undefined,
       }
-
-      const res = await authService.registerUser(payload)
+      await authService.registerUser(payload)
       showToast({
         type: 'success',
-        title: 'Account Created',
-        message: `${payload.full_name} registered as ${payload.role.toUpperCase()} in CWS SMART ARCHIVE.`,
+        title: 'User Created',
+        message: `${payload.full_name} created with role ${payload.role.toUpperCase()}.`,
       })
-
-      if (res.activation_url) {
-        setCreatedActivationUrl(res.activation_url)
-      } else {
-        setShowAddUserModal(false)
-        setNewFullName('')
-        setNewEmail('')
-        setNewTitle('')
-        setNewPasswordInit('')
-      }
-      refetchUsers()
+      setShowAddUserModal(false)
+      setNewFullName('')
+      setNewEmail('')
+      setNewTitle('')
       queryClient.invalidateQueries({ queryKey: ['workspaceUsers'] })
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Registration Failed',
-        message: err?.message || 'Failed to create user account.',
+        title: 'User Creation Failed',
+        message: err?.message || 'Unable to create workspace user record.',
       })
     } finally {
       setCreatingUser(false)
     }
   }
 
-  // Handle Role Change by Admin
-  const handleRoleChange = async (targetUser: User, role: UserRole) => {
+  const handleLinkFirebaseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!linkingUser) return
+    setLinkingSaving(true)
     try {
-      await authService.updateUserRole(targetUser.id, role)
+      const linked = await authService.linkFirebaseAccount(linkingUser.id)
+      showToast({
+        type: 'success',
+        title: 'Firebase Account Linked',
+        message: `Linked ${linkingUser.email} to verified Firebase identity (${linked.firebase_uid ? `${linked.firebase_uid.slice(0, 12)}...` : 'verified'}).`,
+      })
+      setLinkingUser(null)
+      refetchUsers()
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Account Linking Failed',
+        message: err?.message || 'Unable to verify and link Firebase account.',
+      })
+    } finally {
+      setLinkingSaving(false)
+    }
+  }
+
+  const handleRoleChange = async (target: User, role: UserRole) => {
+    try {
+      await authService.updateUserRole(target.id, role)
       showToast({
         type: 'success',
         title: 'Role Updated',
-        message: `${targetUser.name}'s role updated to ${role.toUpperCase()}.`,
+        message: `Updated ${target.full_name || target.name} to ${role.toUpperCase()}.`,
       })
       refetchUsers()
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Update Failed',
-        message: err?.message || 'Insufficient permissions to update role.',
+        title: 'Role Update Failed',
+        message: err?.message || 'Insufficient permissions to change role.',
       })
     }
   }
 
   return (
-    <div className="space-y-8 max-w-4xl mx-auto pb-12">
-      {/* Header */}
+    <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold text-cws-navy tracking-tight">Application Settings</h1>
-        <p className="text-sm text-cws-text-secondary mt-1">
-          Manage user profiles, administrator permissions, Google Drive integration, and data index health.
+        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Settings</h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Application display preferences, backend & AI configuration status, storage integrations, and workspace roles.
         </p>
       </div>
 
-      {/* User Profile Card */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>User Profile & Workspace Account</CardTitle>
-              <CardDescription>
-                Currently authenticated administrator profile and workspace permissions.
-              </CardDescription>
-            </div>
-            <Badge variant="success" size="sm">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 inline-block" />
-              Active Account
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-6">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200">
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-cws-navy text-white font-bold text-xl flex items-center justify-center shadow-subtle shrink-0">
-                {user.avatarInitials}
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-bold text-cws-navy">{user.name}</h3>
-                  <Badge variant="info" size="sm">
-                    {user.role.toUpperCase()}
-                  </Badge>
-                </div>
-                <div className="flex flex-col gap-0.5 mt-1 text-xs text-cws-text-secondary">
-                  <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                    <Mail className="w-3.5 h-3.5 text-slate-400" />
-                    {user.email}
-                  </span>
-                  <span className="flex items-center gap-1.5 text-slate-500">
-                    <Building className="w-3.5 h-3.5 text-slate-400" />
-                    {user.organisation || 'Centre for Wildlife Studies (CWS)'}
-                  </span>
-                  {user.title && <span className="text-slate-400 italic">{user.title}</span>}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex sm:flex-col items-center sm:items-end gap-1.5 text-xs text-slate-500">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Access Status</span>
-              <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                Active & Verified
-              </span>
-            </div>
-          </div>
-
-          {/* Quick Persona Switcher for Evaluation */}
-          <div className="pt-2 border-t border-cws-borderSubtle space-y-2">
-            <label className="text-xs font-bold text-cws-navy uppercase tracking-wider block">
-              Switch Persona for Evaluation & Testing:
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {(['admin', 'reviewer', 'editor', 'viewer'] as UserRole[]).map(r => (
-                <button
-                  key={r}
-                  onClick={() => {
-                    setRole(r)
-                    showToast({
-                      type: 'info',
-                      title: 'Role Switched',
-                      message: `Now acting as ${r.toUpperCase()}`,
-                    })
-                  }}
-                  className={`p-2.5 rounded-xl border text-xs font-semibold text-center capitalize transition-all ${
-                    user.role === r
-                      ? 'bg-cws-navy text-white border-cws-navy shadow-xs'
-                      : 'bg-white border-cws-border text-slate-700 hover:border-cws-navy-300'
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Account Security & Password Management */}
+      {/* 1. Application Display Preferences */}
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <Lock className="w-5 h-5 text-cws-navy" />
-            <CardTitle>Account Security & Password</CardTitle>
+            <Sliders className="w-4 h-4 text-slate-500" />
+            <CardTitle>Application Preferences</CardTitle>
           </div>
-          <CardDescription>
-            Change your account password securely using cryptographically salted PBKDF2 hashing.
-          </CardDescription>
+          <CardDescription>Configure local browser interface defaults.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleChangePasswordSubmit} className="space-y-4 max-w-lg">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Current Password</label>
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={e => setCurrentPassword(e.target.value)}
-                placeholder="Enter current password (if configured)"
-                className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">New Password</label>
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={e => setNewPassword(e.target.value)}
-                  placeholder="At least 6 characters"
-                  className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={e => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat new password"
-                  className="w-full text-xs px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
-                  required
-                />
+              <div className="text-sm font-medium text-slate-900">Default Media Library Layout</div>
+              <div className="text-xs text-slate-500">
+                Choose between grid cards or compact list rows when opening Media Library.
               </div>
             </div>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              isLoading={changingPassword}
-              leftIcon={<Key className="w-3.5 h-3.5" />}
-            >
-              Update Password
-            </Button>
-          </form>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button
+                type="button"
+                onClick={() => handleSaveViewPref('grid')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  defaultView === 'grid'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Grid View
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveViewPref('list')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  defaultView === 'list'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                List View
+              </button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
-      {/* User Management Section (Admin Only) */}
+      {/* 2. Backend & AI Provider Configuration Status */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <Users className="w-5 h-5 text-cws-green" />
-              <CardTitle>User Management & Permissions</CardTitle>
+              <Server className="w-4 h-4 text-slate-500" />
+              <CardTitle>Backend & AI Configuration</CardTitle>
             </div>
             <CardDescription>
-              Registered accounts and role-based permissions in the CWS SMART ARCHIVE organisation.
+              Live API health status and server-side AI provider architecture.
             </CardDescription>
           </div>
-          {permissions.canManageSettings && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetchHealth()}
+            leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+          >
+            Refresh
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {healthLoading ? (
+            <Skeleton className="h-14 rounded-xl" />
+          ) : healthError ? (
+            <Alert variant="error" title="Backend API unreachable">
+              <div className="flex items-center justify-between gap-2">
+                <span>{(healthErrObj as Error)?.message || 'Failed to query /api/health.'}</span>
+                <Button variant="outline" size="sm" onClick={() => refetchHealth()}>
+                  Retry
+                </Button>
+              </div>
+            </Alert>
+          ) : healthData ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-slate-400">API Service</div>
+                <div className="font-semibold text-slate-900 mt-1 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{healthData.app}</span>
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-slate-400">Environment</div>
+                <div className="font-semibold text-slate-900 mt-1 capitalize">
+                  {healthData.environment}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-slate-400">API Version</div>
+                <div className="font-semibold text-slate-900 mt-1">{healthData.version}</div>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3 text-xs text-slate-600">
+            <Cpu className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-semibold text-slate-800">AI Vision Processing Configuration</div>
+              <p className="leading-relaxed">
+                AI vision credentials and model selection (<code>AI_PROVIDER</code>,{' '}
+                <code>AI_MODEL</code>, <code>GEMINI_API_KEY</code>) are managed securely on the
+                backend server environment and are never exposed to client browsers. Triggering
+                AI image analysis is available per asset from its Media Details view.
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 3. Storage Integration (Inactive Phase Notice - zero fake connected data) */}
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-slate-500" />
+              <CardTitle>Cloud Storage Connection (Google Drive)</CardTitle>
+            </div>
+            <CardDescription>
+              Non-destructive media indexing source configuration.
+            </CardDescription>
+          </div>
+          <Badge variant="neutral" size="sm">
+            Inactive
+          </Badge>
+        </CardHeader>
+        <CardContent>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Google Drive OAuth connection management is currently inactive in the interface and
+            reserved for its dedicated integration phase. Existing indexed media records remain
+            discoverable in the Media Library.
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* 4. User Management (Admin Only) */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-slate-500" />
+              <CardTitle>User & Role Management</CardTitle>
+            </div>
+            <CardDescription>
+              Registered CWS SMART ARCHIVE workspace accounts and access roles.
+            </CardDescription>
+          </div>
+          {isAdmin && (
             <Button
               variant="primary"
               size="sm"
               onClick={() => setShowAddUserModal(true)}
               leftIcon={<UserPlus className="w-3.5 h-3.5" />}
             >
-              Create User Account
+              Create User
             </Button>
           )}
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
-                <tr>
-                  <th className="py-2.5 px-3.5">User</th>
+        <CardContent>
+          {!isAuthenticated ? (
+            <div className="py-6 text-center text-xs text-slate-500 space-y-2">
+              <p>Sign in with an administrator account to view and manage workspace users.</p>
+              <Link to="/profile" className="text-cws-navy font-semibold hover:underline inline-block">
+                Open Profile to Sign In
+              </Link>
+            </div>
+          ) : !isAdmin ? (
+            <div className="py-4 text-xs text-slate-500">
+              User management is restricted to Administrator accounts. Your current role is{' '}
+              <strong className="uppercase">{user?.role}</strong>.
+            </div>
+          ) : usersLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map(i => (
+                <Skeleton key={i} className="h-10 rounded-lg" />
+              ))}
+            </div>
+          ) : usersError ? (
+            <Alert variant="error" title="Unable to load workspace users">
+              <div className="flex items-center justify-between gap-2">
+                <span>{(usersErrObj as Error)?.message || 'Failed to fetch users from backend.'}</span>
+                <Button variant="outline" size="sm" onClick={() => refetchUsers()}>
+                  Retry
+                </Button>
+              </div>
+            </Alert>
+          ) : !usersData?.items || usersData.items.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400">No user accounts found.</div>
+          ) : (
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                  <tr>
+                    <th className="py-2.5 px-3.5">User</th>
                   <th className="py-2.5 px-3.5">Email</th>
-                  <th className="py-2.5 px-3.5">Role</th>
-                  <th className="py-2.5 px-3.5">Organisation</th>
-                  <th className="py-2.5 px-3.5">Status</th>
-                  {permissions.canManageSettings && <th className="py-2.5 px-3.5 text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {usersList.map(u => (
-                  <tr key={u.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="py-2.5 px-3.5 font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-cws-navy text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                        {u.avatarInitials || u.name?.slice(0, 2).toUpperCase()}
-                      </span>
-                      <span>{u.name}</span>
-                    </td>
-                    <td className="py-2.5 px-3.5 text-slate-600">{u.email}</td>
-                    <td className="py-2.5 px-3.5">
-                      <Badge
-                        variant={
-                          u.role === 'admin'
-                            ? 'info'
-                            : u.role === 'reviewer'
-                            ? 'warning'
-                            : u.role === 'editor'
-                            ? 'neutral'
-                            : 'neutral'
-                        }
-                        size="sm"
-                      >
-                        {u.role.toUpperCase()}
-                      </Badge>
-                    </td>
-                    <td className="py-2.5 px-3.5 text-slate-500">{u.organisation || 'Centre for Wildlife Studies (CWS)'}</td>
-                    <td className="py-2.5 px-3.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full">
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        Active
-                      </span>
-                    </td>
-                    {permissions.canManageSettings && (
+                    <th className="py-2.5 px-3.5">Firebase Identity</th>
+                    <th className="py-2.5 px-3.5">Status</th>
+                    <th className="py-2.5 px-3.5 text-right">Role</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {usersData.items.map(u => (
+                    <tr key={u.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3.5 font-medium text-slate-900">
+                        {u.full_name || u.name}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-slate-500">{u.email}</td>
+                      <td className="py-2.5 px-3.5">
+                        {u.firebase_uid ? (
+                          <span className="font-mono text-[11px] text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                            {u.firebase_uid.slice(0, 12)}...
+                          </span>
+                        ) : u.is_active ? (
+                          <button
+                            type="button"
+                            onClick={() => setLinkingUser(u)}
+                            className="text-[11px] font-semibold text-cws-navy hover:underline"
+                          >
+                            Link Firebase Account
+                          </button>
+                        ) : (
+                          <Badge variant="neutral" size="sm">
+                            Unlinked (Inactive)
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3.5">
+                        <Badge variant={u.is_active ? 'success' : 'neutral'} size="sm">
+                          {u.is_active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </td>
                       <td className="py-2.5 px-3.5 text-right">
                         <select
                           value={u.role}
                           onChange={e => handleRoleChange(u, e.target.value as UserRole)}
-                          className="text-[11px] font-semibold bg-white border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-cws-navy"
+                          className="text-xs font-medium bg-white border border-slate-200 rounded-lg px-2 py-1 focus:outline-none focus:border-cws-navy"
                         >
                           <option value="admin">Admin</option>
                           <option value="reviewer">Reviewer</option>
@@ -492,329 +421,145 @@ export const Settings: React.FC = () => {
                           <option value="viewer">Viewer</option>
                         </select>
                       </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      {/* Modal / Form for Account Creation */}
+      {/* Admin Create User Modal */}
       {showAddUserModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-xs p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-elevated border border-slate-200 space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <h3 className="font-bold text-base text-cws-navy flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-cws-green" />
-                <span>Create User Account</span>
-              </h3>
+              <h3 className="font-semibold text-base text-slate-900">Provision Workspace User</h3>
               <button
-                onClick={() => {
-                  setShowAddUserModal(false)
-                  setCreatedActivationUrl(null)
-                }}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
+                onClick={() => setShowAddUserModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-600"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            {createdActivationUrl ? (
-              <div className="space-y-3 py-2">
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 space-y-2">
-                  <div className="font-bold flex items-center gap-1.5 text-emerald-800">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Account Successfully Created!</span>
-                  </div>
-                  <p>
-                    Provide this secure activation link to the user to complete password configuration:
-                  </p>
-                  <div className="p-2 bg-white rounded border border-emerald-300 font-mono text-[11px] break-all select-all">
-                    {window.location.origin}{createdActivationUrl}
-                  </div>
+            <form onSubmit={handleCreateUserSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={newFullName}
+                  onChange={e => setNewFullName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={newEmail}
+                  onChange={e => setNewEmail(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Role *</label>
+                  <select
+                    value={newRole}
+                    onChange={e => setNewRole(e.target.value as UserRole)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="reviewer">Reviewer</option>
+                    <option value="editor">Editor</option>
+                    <option value="viewer">Viewer</option>
+                  </select>
                 </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Title</label>
+                  <input
+                    type="text"
+                    value={newTitle}
+                    onChange={e => setNewTitle(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Organisation</label>
+                <input
+                  type="text"
+                  value={newOrg}
+                  onChange={e => setNewOrg(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
                 <Button
-                  variant="primary"
+                  type="button"
+                  variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setShowAddUserModal(false)
-                    setCreatedActivationUrl(null)
-                    setNewFullName('')
-                    setNewEmail('')
-                    setNewTitle('')
-                    setNewPasswordInit('')
-                  }}
-                  className="w-full"
+                  onClick={() => setShowAddUserModal(false)}
                 >
-                  Done
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="sm" isLoading={creatingUser}>
+                  Create Record
                 </Button>
               </div>
-            ) : (
-              <form onSubmit={handleCreateUserSubmit} className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newFullName}
-                    onChange={e => setNewFullName(e.target.value)}
-                    placeholder="e.g. Debajyoti Ghosh"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={newEmail}
-                    onChange={e => setNewEmail(e.target.value)}
-                    placeholder="e.g. user@cwsindia.org"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Role *</label>
-                    <select
-                      value={newRole}
-                      onChange={e => setNewRole(e.target.value as UserRole)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy bg-white font-medium"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="reviewer">Reviewer</option>
-                      <option value="editor">Editor</option>
-                      <option value="viewer">Viewer</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Title / Designation</label>
-                    <input
-                      type="text"
-                      value={newTitle}
-                      onChange={e => setNewTitle(e.target.value)}
-                      placeholder="e.g. Administrator"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Organisation</label>
-                  <input
-                    type="text"
-                    value={newOrg}
-                    onChange={e => setNewOrg(e.target.value)}
-                    placeholder="Centre for Wildlife Studies (CWS)"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Initial Password (Optional)
-                  </label>
-                  <input
-                    type="password"
-                    value={newPasswordInit}
-                    onChange={e => setNewPasswordInit(e.target.value)}
-                    placeholder="Leave blank to generate an activation link"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-cws-navy"
-                  />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    If left blank, a one-time password setup invitation link will be generated.
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowAddUserModal(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    isLoading={creatingUser}
-                    leftIcon={<UserPlus className="w-3.5 h-3.5" />}
-                  >
-                    Create Account
-                  </Button>
-                </div>
-              </form>
-            )}
+            </form>
           </div>
         </div>
       )}
 
-      {/* Google Drive Integration Panel */}
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <Cloud className="w-5 h-5 text-cws-green" />
-              <CardTitle>Google Drive Integration</CardTitle>
-            </div>
-            <CardDescription>
-              Connects to CWS archive in Google Drive and maintains an index layer without moving original files.
-            </CardDescription>
-          </div>
-          <Badge variant={syncStatus?.connected ? 'success' : 'neutral'}>
-            {syncStatus?.connected ? 'Drive Connected' : 'Disconnected'}
-          </Badge>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div className="p-3 bg-slate-50 rounded-xl border border-cws-border">
-              <span className="text-cws-text-muted block text-[11px]">Connected Google Account</span>
-              <span className="font-semibold text-cws-navy truncate block mt-0.5">
-                {syncStatus?.account_email || 'debajyoti0607@gmail.com'}
-              </span>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-cws-border">
-              <span className="text-cws-text-muted block text-[11px]">Target Storage Folder</span>
-              <span className="font-semibold text-cws-navy truncate block mt-0.5">
-                {syncStatus?.target_folder_name || 'CWS Master Wildlife Archive'}
-              </span>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-cws-border">
-              <span className="text-cws-text-muted block text-[11px]">Last Synchronised</span>
-              <span className="font-semibold text-cws-navy block mt-0.5">
-                {syncStatus?.last_sync_timestamp
-                  ? new Date(syncStatus.last_sync_timestamp).toLocaleDateString('en-GB', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                    })
-                  : '12 Apr 2024'}
-              </span>
-            </div>
-          </div>
-
-          <Alert variant="info" title="Non-Destructive Storage Guarantee">
-            CWS SMART ARCHIVE is purely an indexing and discoverability platform. It creates metadata,
-            searchable records, and references. It never automatically moves, renames, edits, or
-            deletes original CWS files.
-          </Alert>
-
-          <div className="pt-2 flex justify-end">
-            <a
-              href="/drive"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cws-navy text-white text-xs font-semibold hover:bg-cws-navy-900 transition-colors shadow-xs"
-            >
-              <span>Manage & Browse Google Drive</span>
-              <ExternalLink className="w-3.5 h-3.5 text-cws-yellow" />
-            </a>
-          </div>
-        </CardContent>
-        <CardFooter className="flex items-center justify-between">
-          <span className="text-xs text-cws-text-muted">
-            Manual synchronisation triggers a delta scan over authorized Drive folders.
-          </span>
-          <Button
-            variant="primary"
-            size="sm"
-            isLoading={syncMutation.isPending}
-            onClick={() => syncMutation.mutate()}
-            leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
-          >
-            {syncMutation.isPending ? 'Syncing Drive Index...' : 'Sync Drive Index Now'}
-          </Button>
-        </CardFooter>
-      </Card>
-
-      {/* Demonstration Data & Diagnostics */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Demonstration Mode & Environment Diagnostics</CardTitle>
-          <CardDescription>
-            Configuration controls for development and evaluation.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4 text-xs">
-          <div className="p-4 bg-slate-50 rounded-xl border border-cws-border space-y-2">
-            <h4 className="font-bold text-cws-navy flex items-center gap-1.5">
-              <Layers className="w-4 h-4 text-slate-500" />
-              <span>Demonstration Data Reset</span>
-            </h4>
-            <p className="text-cws-text-secondary leading-relaxed">
-              If you have added test facts, approved tags, or modified media during workflow
-              testing, you can reset the in-browser database back to the realistic demonstration
-              baseline.
-            </p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleResetData}
-              leftIcon={<RotateCcw className="w-3.5 h-3.5 text-rose-600" />}
-            >
-              Reset All Demo Data
-            </Button>
-          </div>
-
-          <div className="p-4 bg-slate-50 rounded-xl border border-cws-border space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h4 className="font-bold text-cws-navy flex items-center gap-1.5">
-                <Server className="w-4 h-4 text-slate-500" />
-                <span>Backend Connection & Data Source</span>
-              </h4>
-              <Badge variant={mockMode ? 'warning' : 'success'} size="sm">
-                {mockMode ? 'Demo Mock Store Active' : 'Live FastAPI Backend Active'}
-              </Badge>
-            </div>
-            <p className="text-cws-text-secondary leading-relaxed">
-              Toggle between the built-in demonstration mock store and the live Python FastAPI metadata archive server running on <code className="bg-slate-200 px-1 py-0.5 rounded font-mono">http://localhost:8000</code>.
-            </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button
-                variant={mockMode ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => handleToggleMockMode(true)}
+      {/* Admin-Authorized Server-Verified Firebase Account Linking Modal */}
+      {linkingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-elevated border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <h3 className="font-semibold text-base text-slate-900">Link Firebase Account</h3>
+              <button
+                onClick={() => setLinkingUser(null)}
+                className="p-1 text-slate-400 hover:text-slate-600"
               >
-                Use Demo Mock Store
-              </Button>
-              <Button
-                variant={!mockMode ? 'primary' : 'outline'}
-                size="sm"
-                onClick={() => handleToggleMockMode(false)}
-              >
-                Use Live FastAPI Backend
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={checkBackendHealth}
-                isLoading={testingHealth}
-                leftIcon={<RefreshCw className="w-3.5 h-3.5 text-cws-green" />}
-              >
-                Test /api/health
-              </Button>
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            {backendHealth && (
-              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 text-[11px] flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-                <span>Backend OK: <strong>{backendHealth.app}</strong> (Status: {backendHealth.status})</span>
+            <div className="space-y-2 text-xs text-slate-600">
+              <p>
+                Verify and link the Firebase Auth identity for{' '}
+                <strong className="text-slate-900">{linkingUser.full_name || linkingUser.name}</strong> (
+                <strong className="text-slate-900">{linkingUser.email}</strong>).
+              </p>
+              <p className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] leading-relaxed">
+                The backend will look up the Firebase account by verified email through Firebase Admin
+                SDK, confirm email ownership and verification status, and preserve the existing
+                role (<strong className="uppercase">{linkingUser.role}</strong>) and records.
+                Linking fails closed if backend Firebase Admin credentials are not configured.
+              </p>
+            </div>
+            <form onSubmit={handleLinkFirebaseSubmit} className="space-y-3 text-xs">
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLinkingUser(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="sm" isLoading={linkingSaving}>
+                  Verify &amp; Link Account
+                </Button>
               </div>
-            )}
+            </form>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Application Information */}
-      <div className="text-center text-xs text-cws-text-muted space-y-1 pb-4">
-        <p className="font-semibold text-slate-600">
-          CWS SMART ARCHIVE — Drive-Connected Intelligent Media & Information Discovery Platform
-        </p>
-        <p>Built for Centre for Wildlife Studies (CWS) • Version 1.0.0-MVP</p>
-      </div>
+        </div>
+      )}
     </div>
   )
 }

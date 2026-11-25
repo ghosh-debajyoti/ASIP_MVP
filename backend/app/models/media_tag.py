@@ -20,6 +20,7 @@ class MediaTag(Base):
     media_id = Column(String(64), ForeignKey("media.id", ondelete="CASCADE"), index=True, nullable=False)
     tag_name = Column(String(128), index=True, nullable=False)
     tag_source = Column(String(32), nullable=False, default="ai")  # ai, manual, imported, exif
+    tag_category = Column(String(64), nullable=True)  # category, species, behaviour, habitat, object, keyword, manual
     confidence_score = Column(Float, nullable=True)
     verification_status = Column(String(32), index=True, nullable=False, default="pending")  # pending, verified, rejected
     reviewed_by = Column(String(255), nullable=True)
@@ -30,4 +31,5 @@ class MediaTag(Base):
 
     __table_args__ = (
         Index("ix_media_tags_status_lookup", "verification_status", "tag_name"),
+        Index("ix_media_tags_media_status", "media_id", "verification_status"),
     )
