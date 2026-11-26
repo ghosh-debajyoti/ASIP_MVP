@@ -29,8 +29,10 @@ def seed_database():
         users = [
             User(
                 id="usr-debajyoti",
+                firebase_uid="fwzhO39KjYPNengdcTiCi3R2z1J3",
                 full_name="Debajyoti Ghosh",
                 email="debajyoti0607@gmail.com",
+                email_verified=True,
                 role="admin",
                 title="Administrator & Systems Lead",
                 organisation="Centre for Wildlife Studies (CWS)",

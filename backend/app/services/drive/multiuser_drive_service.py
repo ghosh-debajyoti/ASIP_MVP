@@ -3,7 +3,7 @@ import hmac
 import hashlib
 import json
 import base64
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Callable
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlencode
 
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
 from app.core.config import settings
+from app.database.session import SessionLocal
 from app.core.encryption import encrypt_token, decrypt_token
 from app.core.exceptions import (
     CWSException,
@@ -25,7 +26,24 @@ from app.models.media import Media
 from app.models.sync_log import SyncLog
 from app.models.activity_log import ActivityLog
 from app.services.drive.mock_drive_adapter import MockDriveAdapter
-from app.services.drive.real_drive_adapter import RealGoogleDriveAdapter
+from app.services.drive.real_drive_adapter import (
+    RealGoogleDriveAdapter,
+    SUPPORTED_IMAGE_MIME_TYPES,
+    is_valid_api_key_value,
+    validate_drive_resource_id,
+)
+
+MAX_IMPORT_FILE_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_IMPORT_BATCH_SIZE = 50
+
+
+def _parse_iso_datetime(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def utc_now() -> datetime:
@@ -574,3 +592,495 @@ class MultiUserDriveService:
             }
             for l in logs
         ]
+
+    @staticmethod
+    def is_api_key_configured() -> bool:
+        """Checks whether a non-placeholder Google Drive API v3 key is configured."""
+        return is_valid_api_key_value(settings.GOOGLE_DRIVE_API_KEY)
+
+    @classmethod
+    def get_api_key_adapter(cls) -> RealGoogleDriveAdapter:
+        """Initializes a Google Drive API v3 adapter using the backend API key."""
+        if not cls.is_api_key_configured():
+            raise CWSException(
+                status_code=503,
+                message="Google Drive API key is not configured on the backend.",
+                error_code="DRIVE_NOT_CONFIGURED",
+            )
+        adapter = RealGoogleDriveAdapter(api_key=settings.GOOGLE_DRIVE_API_KEY)
+        if not adapter.is_connected():
+            raise CWSException(
+                status_code=503,
+                message="Failed to initialize Google Drive API v3 client.",
+                error_code="DRIVE_NOT_CONFIGURED",
+            )
+        return adapter
+
+    @classmethod
+    def get_integration_status(cls, db: Session, user: User) -> Dict[str, Any]:
+        """
+        Returns authentic Google Drive integration capabilities and user connection status.
+        Never exposes API keys or OAuth tokens, and never fabricates a connected state.
+        """
+        api_key_ready = cls.is_api_key_configured()
+        oauth_ready = cls.is_oauth_configured()
+        conn = cls.get_user_connection(db, user)
+
+        return {
+            "api_key_configured": api_key_ready,
+            "oauth_configured": oauth_ready,
+            "public_drive_access_available": api_key_ready,
+            "private_drive_access_available": bool(oauth_ready and conn and conn.connection_status == "active"),
+            "user_connected": bool(conn and conn.connection_status == "active"),
+            "connection_status": conn.connection_status if conn else "disconnected",
+            "google_email": conn.google_email if conn else None,
+            "supported_image_mime_types": list(SUPPORTED_IMAGE_MIME_TYPES),
+            "max_import_file_size_bytes": MAX_IMPORT_FILE_SIZE_BYTES,
+            "oauth_notice": (
+                None
+                if oauth_ready
+                else "Individual Google OAuth 2.0 is not configured yet. Private user Drives cannot be accessed with an API key."
+            ),
+            "success": True,
+        }
+
+    @classmethod
+    def list_public_folder(
+        cls,
+        db: Session,
+        user: User,
+        folder_id: str,
+        search: Optional[str] = None,
+        mime_filter: Optional[str] = "image",
+        page_size: int = 50,
+        page_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Lists accessible files and subfolders inside a public Google Drive folder via API v3."""
+        clean_folder_id = validate_drive_resource_id(folder_id, "folder")
+        adapter = cls.get_api_key_adapter()
+        res = adapter.list_files(
+            folder_id=clean_folder_id,
+            search=search,
+            mime_filter=mime_filter,
+            page_size=page_size,
+            page_token=page_token,
+        )
+
+        file_items = res.get("files", [])
+        file_ids = [f["id"] for f in file_items if not f.get("is_folder") and f.get("id")]
+        if file_ids:
+            existing_imported = {
+                r[0]
+                for r in db.query(Media.drive_file_id)
+                .filter(Media.drive_file_id.in_(file_ids))
+                .all()
+            }
+            for f in file_items:
+                f["already_imported"] = f["id"] in existing_imported
+
+        return res
+
+    @classmethod
+    def get_public_file_metadata(cls, user: User, file_id: str) -> Dict[str, Any]:
+        """Retrieves metadata for a single publicly accessible Google Drive file or folder."""
+        clean_id = validate_drive_resource_id(file_id, "file")
+        adapter = cls.get_api_key_adapter()
+        meta = adapter.get_file_metadata(clean_id, raise_on_error=True)
+        if not meta:
+            raise NotFoundException(resource="Google Drive File", identifier=clean_id)
+        return meta
+
+    @classmethod
+    def import_public_files(
+        cls,
+        db: Session,
+        user: User,
+        file_ids: List[str],
+        share_to_cws: bool = False,
+        photographer: Optional[str] = None,
+        location: Optional[str] = None,
+        programme: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Real media-import foundation for publicly accessible Google Drive image files:
+        - Validates Drive file IDs, image MIME types, and file sizes.
+        - Checks duplicates by drive_file_id.
+        - Preserves source Drive references and timestamps without modifying original files.
+        - Prepares Media records with ai_analysis_status='not_analyzed' (no invented AI data).
+        """
+        if not file_ids:
+            raise ValidationErrorException("At least one Google Drive file ID must be selected.")
+
+        unique_ids: List[str] = []
+        seen = set()
+        for raw_id in file_ids:
+            clean_id = validate_drive_resource_id(raw_id, "file")
+            if clean_id not in seen:
+                seen.add(clean_id)
+                unique_ids.append(clean_id)
+
+        if len(unique_ids) > MAX_IMPORT_BATCH_SIZE:
+            raise ValidationErrorException(
+                f"Cannot import more than {MAX_IMPORT_BATCH_SIZE} files in a single request."
+            )
+
+        adapter = cls.get_api_key_adapter()
+        now = utc_now()
+
+        existing_imported = {
+            r[0]
+            for r in db.query(Media.drive_file_id)
+            .filter(Media.drive_file_id.in_(unique_ids))
+            .all()
+        }
+
+        imported_items: List[Dict[str, Any]] = []
+        skipped_items: List[Dict[str, Any]] = []
+
+        import uuid
+
+        for fid in unique_ids:
+            if fid in existing_imported:
+                skipped_items.append({"file_id": fid, "reason": "Already imported into archive"})
+                continue
+
+            try:
+                f_meta = adapter.get_file_metadata(fid, raise_on_error=True)
+            except CWSException as exc:
+                if exc.error_code in ("DRIVE_NOT_CONFIGURED", "DRIVE_API_KEY_INVALID", "DRIVE_QUOTA_EXCEEDED"):
+                    raise
+                skipped_items.append({"file_id": fid, "reason": exc.message})
+                continue
+
+            if not f_meta:
+                skipped_items.append({"file_id": fid, "reason": "File not found or inaccessible in Google Drive"})
+                continue
+
+            if f_meta.get("is_folder"):
+                skipped_items.append({"file_id": fid, "reason": "Folders cannot be imported directly as media"})
+                continue
+
+            mime = (f_meta.get("mimeType") or "").lower()
+            if mime not in SUPPORTED_IMAGE_MIME_TYPES:
+                skipped_items.append(
+                    {"file_id": fid, "reason": f"Unsupported MIME type '{mime or 'unknown'}'"}
+                )
+                continue
+
+            size_bytes = f_meta.get("size")
+            if size_bytes is not None:
+                if size_bytes <= 0:
+                    skipped_items.append({"file_id": fid, "reason": "File is empty (0 bytes)"})
+                    continue
+                if size_bytes > MAX_IMPORT_FILE_SIZE_BYTES:
+                    skipped_items.append(
+                        {"file_id": fid, "reason": f"File exceeds maximum allowed size ({MAX_IMPORT_FILE_SIZE_BYTES} bytes)"}
+                    )
+                    continue
+
+            fname = f_meta.get("name") or f"DRIVE_FILE_{fid}"
+            new_id = str(uuid.uuid4())
+            new_media = Media(
+                id=new_id,
+                drive_file_id=fid,
+                owner_user_id=user.id,
+                drive_connection_id=None,
+                is_shared=share_to_cws,
+                file_name=fname,
+                mime_type=mime,
+                media_type="image",
+                drive_url=f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view",
+                thumbnail_url=f_meta.get("thumbnailLink") or "",
+                preview_url=f_meta.get("thumbnailLink"),
+                file_size_bytes=size_bytes,
+                description=None,
+                species_common=None,
+                location=location.strip() if location and location.strip() else None,
+                photographer=photographer.strip() if photographer and photographer.strip() else None,
+                programme=programme.strip() if programme and programme.strip() else None,
+                keywords=[],
+                usage_rights_status="unknown",
+                review_status="pending",
+                ai_analysis_status="not_analyzed",
+                source_created_at=_parse_iso_datetime(f_meta.get("createdTime")),
+                source_modified_at=_parse_iso_datetime(f_meta.get("modifiedTime")),
+                last_synced_at=now,
+            )
+            db.add(new_media)
+            existing_imported.add(fid)
+            imported_items.append(
+                {
+                    "id": new_id,
+                    "drive_file_id": fid,
+                    "file_name": fname,
+                    "mime_type": mime,
+                    "media_type": "image",
+                    "file_size_bytes": size_bytes,
+                    "ai_analysis_status": "not_analyzed",
+                    "is_shared": share_to_cws,
+                }
+            )
+
+        if imported_items:
+            act = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="drive_imported",
+                action_label="Imported Public Drive Files to Archive",
+                entity_type="media",
+                entity_id=imported_items[0]["id"],
+                entity_title=f"{len(imported_items)} image(s) from Google Drive",
+                details=(
+                    f"Indexed {len(imported_items)} accessible Google Drive image(s) "
+                    f"({len(skipped_items)} skipped). Original Drive files were not modified."
+                ),
+            )
+            db.add(act)
+
+        db.commit()
+
+        return {
+            "imported_count": len(imported_items),
+            "skipped_count": len(skipped_items),
+            "total_selected": len(unique_ids),
+            "imported_items": imported_items,
+            "skipped_items": skipped_items,
+            "message": (
+                f"Imported {len(imported_items)} image(s) into CWS Smart Archive "
+                f"({len(skipped_items)} skipped)."
+            ),
+            "success": True,
+        }
+
+    @classmethod
+    def start_public_folder_index_job(
+        cls,
+        db: Session,
+        user: User,
+        folder_id: str,
+    ) -> Dict[str, Any]:
+        """
+        Validates public Google Drive folder accessibility and creates a persistent SyncLog job.
+        Note: Background execution uses FastAPI BackgroundTasks (in-process; not durable across server restarts).
+        """
+        clean_folder_id = validate_drive_resource_id(folder_id, "folder")
+        adapter = cls.get_api_key_adapter()
+        folder_meta = adapter.get_folder_metadata(clean_folder_id)
+
+        now = utc_now()
+        sync_log = SyncLog(
+            sync_type="public_folder",
+            status="syncing",
+            started_at=now,
+            triggered_by=user.full_name,
+        )
+        db.add(sync_log)
+        db.commit()
+        db.refresh(sync_log)
+
+        return {
+            "job_id": sync_log.id,
+            "folder_id": clean_folder_id,
+            "folder_name": folder_meta.get("name") or clean_folder_id,
+            "status": sync_log.status,
+            "execution_mode": "in_process_background_task",
+            "durable": False,
+            "message": f"Queued background indexing for public Drive folder '{folder_meta.get('name') or clean_folder_id}'.",
+            "success": True,
+        }
+
+    @classmethod
+    def run_public_folder_index_background(
+        cls,
+        job_id: str,
+        folder_id: str,
+        user_id: str,
+        share_to_cws: bool = True,
+        run_cloud_vision: bool = True,
+        photographer: Optional[str] = None,
+        location: Optional[str] = None,
+        programme: Optional[str] = None,
+        session_factory: Callable[[], Session] = SessionLocal,
+    ) -> None:
+        """
+        In-process background worker for public Google Drive folder indexing + Cloud Vision analysis.
+        Limitation: Runs in FastAPI BackgroundTasks; interrupted if the web server process restarts.
+        """
+        from app.services.ai.tagging_service import TaggingService
+
+        db = session_factory()
+        try:
+            sync_log = db.query(SyncLog).filter(SyncLog.id == job_id).first()
+            user = db.query(User).filter(User.id == user_id).first()
+            if not sync_log or not user:
+                return
+
+            adapter = cls.get_api_key_adapter()
+            now = utc_now()
+            files_scanned = 0
+            files_added = 0
+            files_skipped = 0
+            error_count = 0
+            error_notes: List[str] = []
+            newly_imported_ids: List[str] = []
+
+            page_token: Optional[str] = None
+            max_pages = 10
+
+            for _ in range(max_pages):
+                res = adapter.list_files(
+                    folder_id=folder_id,
+                    mime_filter="image_only",
+                    page_size=50,
+                    page_token=page_token,
+                )
+                batch = res.get("files", [])
+                files_scanned += len(batch)
+
+                candidate_ids = [f["id"] for f in batch if f.get("id") and not f.get("is_folder")]
+                existing_ids = set()
+                if candidate_ids:
+                    existing_ids = {
+                        r[0]
+                        for r in db.query(Media.drive_file_id)
+                        .filter(Media.drive_file_id.in_(candidate_ids))
+                        .all()
+                    }
+
+                import uuid
+
+                for f_meta in batch:
+                    fid = f_meta.get("id")
+                    if not fid or f_meta.get("is_folder"):
+                        continue
+                    if fid in existing_ids:
+                        files_skipped += 1
+                        continue
+
+                    mime = (f_meta.get("mimeType") or "").lower()
+                    if mime not in SUPPORTED_IMAGE_MIME_TYPES:
+                        files_skipped += 1
+                        continue
+
+                    size_bytes = f_meta.get("size")
+                    if size_bytes is not None and (size_bytes <= 0 or size_bytes > MAX_IMPORT_FILE_SIZE_BYTES):
+                        files_skipped += 1
+                        continue
+
+                    new_id = str(uuid.uuid4())
+                    should_analyze = bool(run_cloud_vision and settings.CLOUD_VISION_ENABLED)
+                    db.add(
+                        Media(
+                            id=new_id,
+                            drive_file_id=fid,
+                            owner_user_id=user.id,
+                            drive_connection_id=None,
+                            is_shared=share_to_cws,
+                            file_name=f_meta.get("name") or f"DRIVE_FILE_{fid}",
+                            mime_type=mime,
+                            media_type="image",
+                            drive_url=f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view",
+                            thumbnail_url=f_meta.get("thumbnailLink") or "",
+                            preview_url=f_meta.get("thumbnailLink"),
+                            file_size_bytes=size_bytes,
+                            description=None,
+                            species_common=None,
+                            location=location.strip() if location and location.strip() else None,
+                            photographer=photographer.strip() if photographer and photographer.strip() else None,
+                            programme=programme.strip() if programme and programme.strip() else None,
+                            keywords=[],
+                            usage_rights_status="unknown",
+                            review_status="pending",
+                            ai_analysis_status="processing" if should_analyze else "not_analyzed",
+                            source_created_at=_parse_iso_datetime(f_meta.get("createdTime")),
+                            source_modified_at=_parse_iso_datetime(f_meta.get("modifiedTime")),
+                            last_synced_at=now,
+                        )
+                    )
+                    existing_ids.add(fid)
+                    newly_imported_ids.append(new_id)
+                    files_added += 1
+
+                db.commit()
+                page_token = res.get("next_page_token")
+                if not page_token:
+                    break
+
+            if run_cloud_vision and settings.CLOUD_VISION_ENABLED and newly_imported_ids:
+                budget_exhausted = False
+                for mid in newly_imported_ids:
+                    if budget_exhausted:
+                        m_row = db.query(Media).filter(Media.id == mid).first()
+                        if m_row and m_row.ai_analysis_status == "processing":
+                            m_row.ai_analysis_status = "not_analyzed"
+                            m_row.ai_error_message = "Deferred: monthly Cloud Vision limit (900 units) reached."
+                            db.commit()
+                        continue
+                    try:
+                        TaggingService.trigger_cloud_vision_analysis(db=db, media_id=mid, user=user)
+                    except CWSException as exc:
+                        error_count += 1
+                        error_notes.append(exc.message)
+                        if exc.error_code == "CLOUD_VISION_MONTHLY_LIMIT_REACHED":
+                            budget_exhausted = True
+                            m_row = db.query(Media).filter(Media.id == mid).first()
+                            if m_row and m_row.ai_analysis_status == "processing":
+                                m_row.ai_analysis_status = "not_analyzed"
+                                m_row.ai_error_message = exc.message
+                                db.commit()
+
+            sync_log.status = "success"
+            sync_log.files_scanned = files_scanned
+            sync_log.files_added = files_added
+            sync_log.files_skipped = files_skipped
+            sync_log.error_count = error_count
+            sync_log.error_details = "; ".join(error_notes[:5]) if error_notes else None
+            sync_log.completed_at = utc_now()
+            db.add(
+                ActivityLog(
+                    user_id=user.id,
+                    user_name=user.full_name,
+                    user_role=user.role.capitalize(),
+                    action="drive_folder_indexed",
+                    action_label="Indexed Public Google Drive Folder",
+                    entity_type="drive",
+                    entity_id=sync_log.id,
+                    entity_title=f"Public Drive Folder ({folder_id})",
+                    details=f"Scanned {files_scanned} image(s), added {files_added}, skipped {files_skipped}.",
+                )
+            )
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            sync_log = db.query(SyncLog).filter(SyncLog.id == job_id).first()
+            if sync_log:
+                sync_log.status = "error"
+                sync_log.error_count = 1
+                sync_log.error_details = getattr(exc, "message", str(exc))[:500]
+                sync_log.completed_at = utc_now()
+                db.commit()
+        finally:
+            db.close()
+
+    @classmethod
+    def get_sync_job_status(cls, db: Session, job_id: str) -> Dict[str, Any]:
+        log = db.query(SyncLog).filter(SyncLog.id == job_id).first()
+        if not log:
+            raise NotFoundException(resource="Sync Job", identifier=job_id)
+        return {
+            "id": log.id,
+            "started_at": log.started_at.isoformat(),
+            "completed_at": log.completed_at.isoformat() if log.completed_at else None,
+            "status": log.status,
+            "files_scanned": log.files_scanned,
+            "files_added": log.files_added,
+            "files_updated": log.files_updated,
+            "files_skipped": log.files_skipped,
+            "error_count": log.error_count,
+            "triggered_by": log.triggered_by,
+            "error_details": log.error_details,
+            "execution_mode": "in_process_background_task",
+            "durable": False,
+            "success": True,
+        }

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from app.core.config import settings
 from app.database.base import Base
+from app.database.session import normalize_database_url
 import app.models  # Load all models for metadata detection
 
 config = context.config
@@ -20,12 +21,7 @@ target_metadata = Base.metadata
 
 
 def _resolve_db_url() -> str:
-    url = settings.DATABASE_URL
-    if url.startswith("sqlite:///./"):
-        base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-        rel_path = url[len("sqlite:///./"):]
-        return f"sqlite:///{os.path.join(base_dir, rel_path)}"
-    return url
+    return normalize_database_url(settings.DATABASE_URL)
 
 
 def run_migrations_offline() -> None:

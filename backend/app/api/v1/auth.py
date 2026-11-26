@@ -116,6 +116,23 @@ def update_profile(
     )
 
 
+@router.post("/sessions/revoke-all")
+def revoke_all_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Revokes all active Firebase sessions and refresh tokens for the current user.
+    Enforces that subsequent requests across all devices must reauthenticate.
+    """
+    revoked = AuthService.revoke_user_sessions(db, current_user)
+    return {
+        "success": True,
+        "revoked_server_side": revoked,
+        "message": "All active sessions have been revoked. Please sign in again.",
+    }
+
+
 @router.patch("/users/{user_id}/role", response_model=UserResponse)
 def update_user_role(
     user_id: str,

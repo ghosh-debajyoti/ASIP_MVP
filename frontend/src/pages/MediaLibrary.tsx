@@ -1,21 +1,43 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { mediaService } from '../services/media.service'
+import { driveService } from '../services/drive.service'
 import { MediaFilterParams, MediaItem } from '../types/media'
+import { DriveSyncJobStatus } from '../types/drive'
 import { MediaFilters } from '../components/media/MediaFilters'
 import { MediaCard } from '../components/media/MediaCard'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { Modal } from '../components/ui/Modal'
+import { Alert } from '../components/ui/Alert'
 import { useAuth } from '../context/AuthContext'
-import { ChevronLeft, ChevronRight, ImageOff, Lock, ExternalLink } from 'lucide-react'
+import { useToast } from '../context/ToastContext'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ImageOff,
+  Lock,
+  ExternalLink,
+  Cloud,
+  Sparkles,
+  FolderOpen,
+  RefreshCw,
+} from 'lucide-react'
 
 export const MediaLibrary: React.FC = () => {
-  const { isAuthenticated, isAuthLoading } = useAuth()
+  const { isAuthenticated, isAuthLoading, user } = useAuth()
+  const { showToast } = useToast()
+  const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [previewItem, setPreviewItem] = useState<MediaItem | null>(null)
+  const [showIndexModal, setShowIndexModal] = useState(false)
+  const [folderIdInput, setFolderIdInput] = useState('')
+  const [runVisionOnIndex, setRunVisionOnIndex] = useState(true)
+  const [startingIndex, setStartingIndex] = useState(false)
+  const [activeSyncJobId, setActiveSyncJobId] = useState<string | null>(null)
+  const [activeSyncJob, setActiveSyncJob] = useState<DriveSyncJobStatus | null>(null)
 
   const [filters, setFilters] = useState<MediaFilterParams>({
     search: searchParams.get('search') || '',
@@ -52,7 +74,55 @@ export const MediaLibrary: React.FC = () => {
         page: isCategoryFiltered ? 1 : filters.page,
       }),
     enabled: isAuthenticated,
+    refetchInterval: query => {
+      const items = query.state.data?.items || []
+      return items.some(item => item.ai_analysis_status === 'processing') ? 3000 : false
+    },
   })
+
+  const { data: driveStatus } = useQuery({
+    queryKey: ['driveIntegrationStatus'],
+    queryFn: () => driveService.getIntegrationStatus(),
+    enabled: isAuthenticated,
+  })
+
+  const { data: visionStatus, refetch: refetchVisionStatus } = useQuery({
+    queryKey: ['cloudVisionStatus'],
+    queryFn: () => driveService.getCloudVisionStatus(),
+    enabled: isAuthenticated,
+  })
+
+  const canIndexPublicDrive =
+    isAuthenticated &&
+    (user?.role === 'admin' || user?.role === 'editor' || user?.role === 'reviewer')
+
+  useEffect(() => {
+    if (!activeSyncJobId || !isAuthenticated) return
+    let cancelled = false
+
+    const poll = async () => {
+      try {
+        const job = await driveService.getPublicSyncJobStatus(activeSyncJobId)
+        if (cancelled) return
+        setActiveSyncJob(job)
+        if (job.status !== 'syncing') {
+          setActiveSyncJobId(null)
+          queryClient.invalidateQueries({ queryKey: ['media'] })
+          queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
+          refetchVisionStatus()
+        }
+      } catch {
+        if (!cancelled) setActiveSyncJobId(null)
+      }
+    }
+
+    poll()
+    const timer = setInterval(poll, 2500)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [activeSyncJobId, isAuthenticated, queryClient, refetchVisionStatus])
 
   const filteredItems = useMemo(() => {
     const raw = data?.items || []
@@ -149,11 +219,69 @@ export const MediaLibrary: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Media Library</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Discover and inspect indexed images, natural-language descriptions, AI categories, and verified metadata.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Media Library</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Discover and inspect indexed images, natural-language descriptions, AI categories, and verified metadata.
+          </p>
+        </div>
+
+        {canIndexPublicDrive && driveStatus?.api_key_configured && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowIndexModal(true)}
+            leftIcon={<FolderOpen className="w-4 h-4" />}
+          >
+            Index Public Drive Folder
+          </Button>
+        )}
+      </div>
+
+      {/* Live Google Drive & Cloud Vision Connection / Processing Status Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <Cloud className="w-4 h-4 text-slate-500" />
+            <span className="text-slate-500">Public Drive:</span>
+            <Badge variant={driveStatus?.api_key_configured ? 'success' : 'neutral'} size="sm">
+              {driveStatus?.api_key_configured ? 'API Key Ready' : 'Not Configured'}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500">Private Drive:</span>
+            <Badge variant={driveStatus?.private_drive_access_available ? 'success' : 'warning'} size="sm">
+              {driveStatus?.private_drive_access_available ? 'OAuth Connected' : 'OAuth Deferred'}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 text-cws-navy" />
+            <span className="text-slate-500">Cloud Vision v1:</span>
+            <Badge
+              variant={
+                visionStatus?.enabled && visionStatus?.api_key_configured ? 'info' : 'neutral'
+              }
+              size="sm"
+            >
+              {visionStatus
+                ? `${visionStatus.monthly_feature_units_used} / ${visionStatus.monthly_request_limit} units (${visionStatus.month})`
+                : 'Checking...'}
+            </Badge>
+          </div>
+        </div>
+
+        {activeSyncJob && (
+          <div className="flex items-center gap-2 text-slate-600">
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${activeSyncJob.status === 'syncing' ? 'animate-spin text-cws-navy' : 'text-emerald-600'}`}
+            />
+            <span>
+              Folder Job ({activeSyncJob.status}): scanned {activeSyncJob.files_scanned}, added{' '}
+              {activeSyncJob.files_added}, skipped {activeSyncJob.files_skipped}
+            </span>
+          </div>
+        )}
       </div>
 
       <MediaFilters
@@ -313,6 +441,91 @@ export const MediaLibrary: React.FC = () => {
           </div>
         </Modal>
       )}
+
+      {/* Index Public Google Drive Folder Modal */}
+      <Modal
+        isOpen={showIndexModal}
+        onClose={() => setShowIndexModal(false)}
+        title="Index Public Google Drive Folder"
+        description="Indexes accessible images from a publicly shared Drive folder without modifying Drive files. Private folders require Google OAuth 2.0 (deferred)."
+      >
+        <form
+          onSubmit={async e => {
+            e.preventDefault()
+            const fid = folderIdInput.trim()
+            if (!fid) return
+            setStartingIndex(true)
+            try {
+              const job = await driveService.indexPublicFolder(fid, {
+                shareToCws: true,
+                runCloudVision: runVisionOnIndex,
+              })
+              setActiveSyncJobId(job.job_id)
+              setActiveSyncJob({
+                id: job.job_id,
+                started_at: new Date().toISOString(),
+                status: job.status,
+                files_scanned: 0,
+                files_added: 0,
+                files_updated: 0,
+                files_skipped: 0,
+                execution_mode: job.execution_mode,
+                durable: job.durable,
+                error_count: 0,
+                success: true,
+              })
+              showToast({
+                type: 'success',
+                title: 'Indexing Started',
+                message: job.message,
+              })
+              setShowIndexModal(false)
+              setFolderIdInput('')
+            } catch (err: any) {
+              showToast({
+                type: 'error',
+                title: 'Folder Indexing Failed',
+                message: err?.message || 'Unable to access public Google Drive folder.',
+              })
+            } finally {
+              setStartingIndex(false)
+            }
+          }}
+          className="space-y-4 text-xs"
+        >
+          <Alert variant="info" title="In-Process Background Execution">
+            Folder indexing runs in-process on the backend and skips duplicate Drive file IDs. Private folders cannot be accessed until Google OAuth 2.0 is enabled.
+          </Alert>
+          <div>
+            <label className="block font-medium text-slate-700 mb-1">Public Google Drive Folder ID</label>
+            <input
+              type="text"
+              required
+              value={folderIdInput}
+              onChange={e => setFolderIdInput(e.target.value)}
+              placeholder="e.g. 1AbCdEfGhIjKlMnOpQrStUvWxYz"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-slate-700">
+            <input
+              type="checkbox"
+              checked={runVisionOnIndex}
+              onChange={e => setRunVisionOnIndex(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            <span>Run Cloud Vision (Label Detection & Object Localization) on newly imported images</span>
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setShowIndexModal(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" size="sm" isLoading={startingIndex}>
+              Start Background Index
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

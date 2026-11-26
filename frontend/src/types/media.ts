@@ -1,7 +1,7 @@
 export type MediaType = 'image' | 'video'
 export type ReviewStatus = 'pending' | 'verified'
 export type UsageRightsStatus = 'known' | 'unknown' | 'restricted'
-export type AIAnalysisStatus = 'not_analyzed' | 'completed' | 'uncertain' | 'failed'
+export type AIAnalysisStatus = 'not_analyzed' | 'processing' | 'completed' | 'uncertain' | 'failed'
 
 export const CLASSIFICATION_CATEGORIES = [
   'Research Friendly',
@@ -42,6 +42,19 @@ export interface AIWildlifeMetadata {
   } | null
   uncertain?: boolean
   uncertainty_reason?: string | null
+  cloud_vision?: {
+    provider: string
+    features_used: string[]
+    labels: Array<{ name: string; confidence: number; topicality?: number }>
+    objects: Array<{
+      name: string
+      confidence: number
+      bounding_box?: Array<{ x: number; y: number }>
+    }>
+    dominant_colors?: Array<{ hex: string; score: number; pixel_fraction: number }>
+    extracted_text?: string | null
+    review_required?: boolean
+  } | null
 }
 
 export interface TagSuggestion {

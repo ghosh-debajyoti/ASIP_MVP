@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from app.schemas.media import TagSuggestion
 
@@ -19,3 +19,23 @@ class AIReviewItemResponse(BaseModel):
     pending_tags: List[TagSuggestion]
     species_common: Optional[str] = None
     location: Optional[str] = None
+
+
+class CloudVisionStatusResponse(BaseModel):
+    enabled: bool
+    api_key_configured: bool
+    features: Dict[str, bool]
+    monthly_requests_used: int
+    monthly_feature_units_used: int
+    monthly_request_limit: int
+    remaining_budget: int
+    month: str
+    success: bool = True
+
+
+class CloudVisionBackgroundQueuedResponse(BaseModel):
+    queued: bool = True
+    media_id: str
+    status: str = "processing"
+    message: str
+    success: bool = True

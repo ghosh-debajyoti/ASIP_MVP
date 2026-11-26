@@ -106,3 +106,52 @@ class DriveSyncHistoryItem(BaseModel):
     files_skipped: int = 0
     triggered_by: Optional[str] = None
     error_details: Optional[str] = None
+
+
+class DriveIntegrationStatusResponse(BaseModel):
+    api_key_configured: bool
+    oauth_configured: bool
+    public_drive_access_available: bool
+    private_drive_access_available: bool
+    user_connected: bool
+    connection_status: str = "disconnected"
+    google_email: Optional[str] = None
+    supported_image_mime_types: List[str] = []
+    max_import_file_size_bytes: int
+    oauth_notice: Optional[str] = None
+    success: bool = True
+
+
+class DrivePublicImportRequest(BaseModel):
+    file_ids: List[str]
+    share_to_cws: bool = False
+    photographer: Optional[str] = None
+    location: Optional[str] = None
+    programme: Optional[str] = None
+    run_cloud_vision: bool = False
+
+
+class DrivePublicFolderIndexRequest(BaseModel):
+    share_to_cws: bool = True
+    run_cloud_vision: bool = True
+    photographer: Optional[str] = None
+    location: Optional[str] = None
+    programme: Optional[str] = None
+
+
+class DrivePublicFolderIndexResponse(BaseModel):
+    job_id: str
+    folder_id: str
+    folder_name: str
+    status: str
+    execution_mode: str = "in_process_background_task"
+    durable: bool = False
+    message: str
+    success: bool = True
+
+
+class DriveSyncJobStatusResponse(DriveSyncHistoryItem):
+    execution_mode: str = "in_process_background_task"
+    durable: bool = False
+    error_count: int = 0
+    success: bool = True

@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: cws-smart-archive-api
+    runtime: python
+    region: oregon
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: SEED_INITIAL_DATA
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: APP_SECRET_KEY
+        generateValue: true
+      - key: GOOGLE_CLOUD_VISION_API_KEY
+        sync: false
+      - key: GOOGLE_DRIVE_API_KEY
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_CLIENT_EMAIL
+        sync: false
+      - key: FIREBASE_PRIVATE_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        value: debajyoti0607@gmail.com
+      - key: ADMIN_FIREBASE_UID
+        value: fwzhO39KjYPNengdcTiCi3R2z1J3

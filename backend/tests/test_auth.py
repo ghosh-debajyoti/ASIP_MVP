@@ -56,3 +56,12 @@ def test_firebase_expired_revoked_and_unverified_tokens_rejected(client):
     res = client.get("/api/auth/me", headers={"Authorization": f"Bearer {unverified}"})
     assert res.status_code == 403
     assert res.json()["error_code"] == "EMAIL_NOT_VERIFIED"
+
+
+def test_revoke_all_sessions(client, admin_headers):
+    res = client.post("/api/auth/sessions/revoke-all", headers=admin_headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["success"] is True
+    assert "revoked" in data["message"].lower()
+

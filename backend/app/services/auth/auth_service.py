@@ -6,6 +6,7 @@ from sqlalchemy import asc, desc, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.exceptions import (
     AccountLinkRequiredException,
     DuplicateResourceException,
@@ -14,7 +15,7 @@ from app.core.exceptions import (
     UnauthorizedException,
     ValidationErrorException,
 )
-from app.core.firebase import verify_firebase_identity
+from app.core.firebase import revoke_firebase_user_sessions, verify_firebase_identity
 from app.models.user import User
 from app.models.activity_log import ActivityLog
 
@@ -128,6 +129,35 @@ class AuthService:
         existing_email_user = db.query(User).filter(func.lower(User.email) == email_raw).first()
         if existing_email_user:
             sign_in_provider = (claims.get("firebase") or {}).get("sign_in_provider")
+
+            # Safe auto-synchronization for designated administrator configured in environment
+            is_configured_admin = (
+                bool(settings.ADMIN_EMAIL)
+                and bool(settings.ADMIN_FIREBASE_UID)
+                and email_raw == settings.ADMIN_EMAIL.strip().lower()
+                and firebase_uid == settings.ADMIN_FIREBASE_UID.strip()
+            )
+            if is_configured_admin:
+                logger.info(
+                    "Synchronizing configured administrator %s to UID %s",
+                    email_raw,
+                    firebase_uid,
+                )
+                existing_email_user.firebase_uid = firebase_uid
+                existing_email_user.role = "admin"
+                existing_email_user.email_verified = True
+                existing_email_user.is_active = True
+                existing_email_user.is_activated = True
+                if update_last_login:
+                    existing_email_user.last_login = now
+                try:
+                    db.commit()
+                    db.refresh(existing_email_user)
+                except Exception:
+                    db.rollback()
+                    raise
+                return existing_email_user
+
             if existing_email_user.firebase_uid:
                 logger.warning(
                     "Firebase sync UID mismatch for user_id=%s (email=%s, provider=%s, incoming_uid=%s)",
@@ -581,3 +611,32 @@ class AuthService:
             "page": page,
             "page_size": page_size,
         }
+
+    @classmethod
+    def revoke_user_sessions(cls, db: Session, user: User) -> bool:
+        revoked = False
+        if user.firebase_uid:
+            revoked = revoke_firebase_user_sessions(user.firebase_uid)
+
+        try:
+            log = ActivityLog(
+                id=str(uuid.uuid4()),
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="sessions_revoked",
+                action_label="Revoked All Sessions",
+                entity_type="user",
+                entity_id=user.id,
+                entity_title=user.full_name,
+                details=f"All active device sessions and refresh tokens revoked for {user.email}.",
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(log)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+        return revoked
+

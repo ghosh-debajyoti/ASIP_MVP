@@ -1,5 +1,8 @@
 import hashlib
-from typing import Dict, Any, List, Optional
+import logging
+import re
+import threading
+from typing import Dict, Any, List, Optional, Callable
 from datetime import datetime, timezone
 import httpx
 from sqlalchemy import or_
@@ -7,17 +10,25 @@ from sqlalchemy.orm import Session, selectinload
 from app.models.media import Media
 from app.models.media_tag import MediaTag
 from app.models.activity_log import ActivityLog
+from app.models.drive_connection import DriveConnection
 from app.models.user import User
-from app.services.ai.vision_service import VisionAPIService
+from app.database.session import SessionLocal
+from app.services.ai.vision_service import VisionAPIService, CloudVisionService
 from app.services.ai.mock_ai_service import MockAIProvider
+from app.services.drive.real_drive_adapter import RealGoogleDriveAdapter, is_valid_api_key_value
+from app.core.encryption import decrypt_token
 from app.services.media.media_service import MediaService
 from app.core.config import settings
 from app.core.exceptions import (
+    CWSException,
     NotFoundException,
     ValidationErrorException,
     AIProviderConfigurationError,
     AIProviderError,
 )
+
+logger = logging.getLogger("cws.ai.tagging")
+_CLOUD_VISION_BUDGET_LOCK = threading.Lock()
 
 
 class TaggingService:
@@ -26,22 +37,73 @@ class TaggingService:
         provider_name = (settings.AI_PROVIDER or "mock").strip().lower()
         if provider_name in ("vision", "gemini"):
             return VisionAPIService()
+        if provider_name == "cloud_vision":
+            return CloudVisionService()
         if provider_name == "mock":
             return MockAIProvider()
         raise AIProviderConfigurationError(
-            f"Unsupported AI_PROVIDER '{settings.AI_PROVIDER}'. Expected 'gemini', 'vision', or 'mock'."
+            f"Unsupported AI_PROVIDER '{settings.AI_PROVIDER}'. Expected 'gemini', 'vision', 'cloud_vision', or 'mock'."
         )
 
     @staticmethod
-    def _resolve_image_bytes(media: Media, provided_bytes: Optional[bytes]) -> bytes:
+    def _resolve_drive_image_bytes(media: Media, db: Optional[Session] = None) -> Optional[bytes]:
+        """Retrieves accessible image bytes via official Google Drive API v3 (OAuth or API key)."""
+        if not media.drive_file_id:
+            return None
+
+        if media.drive_connection_id and db is not None:
+            conn = (
+                db.query(DriveConnection)
+                .filter(
+                    DriveConnection.id == media.drive_connection_id,
+                    DriveConnection.connection_status == "active",
+                )
+                .first()
+            )
+            if conn:
+                raw_access = decrypt_token(conn.encrypted_access_token)
+                raw_refresh = decrypt_token(conn.encrypted_refresh_token)
+                if raw_access and not raw_access.startswith("mock-"):
+                    adapter = RealGoogleDriveAdapter(
+                        access_token=raw_access,
+                        refresh_token=raw_refresh,
+                        token_expiry=conn.token_expiry,
+                    )
+                    if adapter.is_connected():
+                        return adapter.download_file_bytes(media.drive_file_id)["bytes"]
+
+        if is_valid_api_key_value(settings.GOOGLE_DRIVE_API_KEY):
+            adapter = RealGoogleDriveAdapter(api_key=settings.GOOGLE_DRIVE_API_KEY)
+            if adapter.is_connected():
+                return adapter.download_file_bytes(media.drive_file_id)["bytes"]
+
+        return None
+
+    @staticmethod
+    def _resolve_image_bytes(
+        media: Media,
+        provided_bytes: Optional[bytes],
+        db: Optional[Session] = None,
+        allow_drive_api: bool = False,
+    ) -> bytes:
         if provided_bytes is not None:
             if not provided_bytes:
                 raise ValidationErrorException("Uploaded image file is empty.")
             return provided_bytes
 
-        is_mock = (settings.AI_PROVIDER or "mock").strip().lower() == "mock"
+        if allow_drive_api and media.drive_file_id:
+            drive_bytes = TaggingService._resolve_drive_image_bytes(media, db=db)
+            if drive_bytes:
+                return drive_bytes
+
+        is_mock = (settings.AI_PROVIDER or "mock").strip().lower() == "mock" and not allow_drive_api
         candidate_url = media.preview_url or media.thumbnail_url or media.drive_url
-        if candidate_url and candidate_url.startswith(("http://", "https://")) and not is_mock:
+        if (
+            candidate_url
+            and candidate_url.startswith(("http://", "https://"))
+            and "drive.google.com/file/" not in candidate_url
+            and not is_mock
+        ):
             try:
                 with httpx.Client(timeout=15.0, follow_redirects=True) as client:
                     resp = client.get(candidate_url)
@@ -57,7 +119,8 @@ class TaggingService:
             return b"mock-dev-image-payload-" + b"\x01\x02\x03\x04\x05\x06\x07\x08" * 16
 
         raise ValidationErrorException(
-            "No image bytes provided and no accessible image URL available for real AI vision analysis."
+            "No image bytes provided and the Google Drive file could not be retrieved securely. "
+            "Upload the image directly or ensure the Drive file is accessible."
         )
 
     @classmethod
@@ -455,3 +518,308 @@ class TaggingService:
             raise
 
         return MediaService.serialize_media_item(media)
+
+    @staticmethod
+    def get_cloud_vision_usage(db: Session) -> Dict[str, Any]:
+        """Tracks monthly Google Cloud Vision API v1 usage and free-tier budget cleanly."""
+        now = datetime.now(timezone.utc)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        logs = (
+            db.query(ActivityLog)
+            .filter(
+                ActivityLog.action == "cloud_vision_api_call",
+                ActivityLog.created_at >= month_start,
+            )
+            .all()
+        )
+        units_used = 0
+        for row in logs:
+            match = re.search(r"units=(\d+)", row.details or "")
+            units_used += int(match.group(1)) if match else 1
+
+        raw_key = (settings.GOOGLE_CLOUD_VISION_API_KEY or "").strip()
+        key_configured = bool(raw_key and len(raw_key) >= 16 and "YOUR_" not in raw_key)
+        limit = max(0, int(settings.CLOUD_VISION_MONTHLY_REQUEST_LIMIT))
+
+        return {
+            "enabled": bool(settings.CLOUD_VISION_ENABLED),
+            "api_key_configured": key_configured,
+            "features": {
+                "labels": bool(settings.CLOUD_VISION_ENABLE_LABELS),
+                "objects": bool(settings.CLOUD_VISION_ENABLE_OBJECTS),
+                "image_properties": bool(settings.CLOUD_VISION_ENABLE_PROPERTIES),
+                "ocr": bool(settings.CLOUD_VISION_ENABLE_OCR),
+            },
+            "monthly_requests_used": len(logs),
+            "monthly_feature_units_used": units_used,
+            "monthly_request_limit": limit,
+            "remaining_budget": max(0, limit - units_used),
+            "month": now.strftime("%Y-%m"),
+            "success": True,
+        }
+
+    @classmethod
+    def _reserve_cloud_vision_budget(
+        cls,
+        db: Session,
+        user: User,
+        media: Media,
+        requested_units: int,
+        features_used: List[str],
+    ) -> ActivityLog:
+        """
+        Atomically checks and reserves Cloud Vision monthly budget units under a process lock
+        so concurrent requests cannot exceed CLOUD_VISION_MONTHLY_REQUEST_LIMIT.
+        """
+        with _CLOUD_VISION_BUDGET_LOCK:
+            usage = cls.get_cloud_vision_usage(db)
+            if usage["monthly_feature_units_used"] + requested_units > usage["monthly_request_limit"]:
+                raise CWSException(
+                    status_code=429,
+                    message=(
+                        "Monthly Google Cloud Vision free-tier budget reached "
+                        f"({usage['monthly_feature_units_used']}/{usage['monthly_request_limit']} units used). "
+                        "Automatic paid escalation is disabled."
+                    ),
+                    error_code="CLOUD_VISION_MONTHLY_LIMIT_REACHED",
+                )
+            reservation = ActivityLog(
+                user_id=user.id,
+                user_name=user.full_name,
+                user_role=user.role.capitalize(),
+                action="cloud_vision_api_call",
+                action_label="Ran Google Cloud Vision v1 analysis",
+                entity_type="ai_review",
+                entity_id=media.id,
+                entity_title=media.file_name,
+                details=(
+                    f"units={requested_units} status=reserved features={','.join(features_used)}"
+                ),
+            )
+            db.add(reservation)
+            db.commit()
+            db.refresh(reservation)
+            return reservation
+
+    @classmethod
+    def trigger_cloud_vision_analysis(
+        cls,
+        db: Session,
+        media_id: str,
+        user: User,
+        image_bytes: Optional[bytes] = None,
+        mime_type: Optional[str] = None,
+        force: bool = False,
+        enable_labels: Optional[bool] = None,
+        enable_objects: Optional[bool] = None,
+        enable_properties: Optional[bool] = None,
+        enable_ocr: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """
+        Runs Google Cloud Vision API v1 analysis on uploaded or Drive-retrieved image bytes:
+        - Enforces usage-rights restrictions, monthly budget limits, and duplicate hash skip.
+        - Stores labels/objects strictly as 'pending' MediaTag records (never auto-confirms species).
+        - Stores bounding boxes, dominant colors, and OCR text in ai_wildlife_metadata['cloud_vision'].
+        """
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media item", identifier=media_id)
+
+        MediaService.ensure_media_access(media, user)
+
+        if media.usage_rights_status == "restricted":
+            raise ValidationErrorException("AI analysis is restricted for this media asset due to usage rights policy.")
+
+        provider = CloudVisionService()
+        features = provider.resolve_requested_features(
+            enable_labels=enable_labels,
+            enable_objects=enable_objects,
+            enable_properties=enable_properties,
+            enable_ocr=enable_ocr,
+        )
+        features_used = [f["type"] for f in features]
+
+        # Avoid unnecessary Drive downloads or repeat Cloud Vision calls when already analyzed
+        if (
+            not force
+            and image_bytes is None
+            and media.ai_model == CloudVisionService.MODEL_NAME
+            and media.ai_analysis_status in ("completed", "uncertain")
+        ):
+            return MediaService.serialize_media_item(media)
+
+        try:
+            resolved_bytes = cls._resolve_image_bytes(
+                media,
+                image_bytes,
+                db=db,
+                allow_drive_api=True,
+            )
+        except CWSException as exc:
+            media.ai_analysis_status = "failed"
+            media.ai_error_message = exc.message
+            media.ai_model = CloudVisionService.MODEL_NAME
+            media.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            raise
+
+        sig = ",".join(sorted(features_used)).encode("utf-8")
+        image_hash = hashlib.sha256(resolved_bytes + b"::" + sig).hexdigest()
+
+        if (
+            not force
+            and media.ai_image_hash == image_hash
+            and media.ai_model == CloudVisionService.MODEL_NAME
+            and media.ai_analysis_status in ("completed", "uncertain")
+        ):
+            return MediaService.serialize_media_item(media)
+
+        reservation = cls._reserve_cloud_vision_budget(
+            db=db,
+            user=user,
+            media=media,
+            requested_units=len(features),
+            features_used=features_used,
+        )
+
+        try:
+            analysis = provider.analyze_image(
+                image_bytes=resolved_bytes,
+                mime_type=mime_type or media.mime_type or "image/jpeg",
+                context={
+                    "enable_labels": enable_labels,
+                    "enable_objects": enable_objects,
+                    "enable_properties": enable_properties,
+                    "enable_ocr": enable_ocr,
+                },
+            )
+        except (AIProviderError, AIProviderConfigurationError, CWSException) as exc:
+            # Release reserved units only if request failed before reaching Google (e.g., local config/connect error)
+            if getattr(exc, "status_code", 500) in (503, 504):
+                reservation.details = f"units=0 status=aborted features={','.join(features_used)}"
+            else:
+                reservation.details = f"units={len(features)} status=failed features={','.join(features_used)}"
+            media.ai_analysis_status = "failed"
+            media.ai_error_message = exc.message
+            media.ai_model = CloudVisionService.MODEL_NAME
+            media.updated_at = datetime.now(timezone.utc)
+            db.add(
+                ActivityLog(
+                    user_id=user.id,
+                    user_name=user.full_name,
+                    user_role=user.role.capitalize(),
+                    action="ai_tagging_failed",
+                    action_label="Cloud Vision image analysis failed",
+                    entity_type="ai_review",
+                    entity_id=media.id,
+                    entity_title=media.file_name,
+                    details=f"Cloud Vision error: {exc.message}",
+                )
+            )
+            db.commit()
+            raise
+
+        try:
+            now = datetime.now(timezone.utc)
+            existing_tag_names = {t.tag_name.lower() for t in media.tags}
+            added_labels = []
+
+            for label in analysis.get("labels", []):
+                name = label["name"].strip()
+                if name and name.lower() not in existing_tag_names:
+                    db.add(
+                        MediaTag(
+                            media_id=media.id,
+                            tag_name=name,
+                            tag_source="ai",
+                            tag_category=label.get("category"),
+                            confidence_score=label.get("confidence"),
+                            verification_status="pending",
+                        )
+                    )
+                    added_labels.append(name)
+                    existing_tag_names.add(name.lower())
+
+            media.ai_analysis_status = "uncertain" if analysis.get("uncertain") else "completed"
+            media.ai_model = analysis.get("model_name")
+            media.ai_processing_ms = analysis.get("processing_ms")
+            media.ai_image_hash = image_hash
+            media.ai_analyzed_at = now
+            media.ai_error_message = None
+
+            existing_meta = dict(media.ai_wildlife_metadata) if isinstance(media.ai_wildlife_metadata, dict) else {}
+            existing_meta.update(
+                {
+                    "description": analysis.get("description"),
+                    "wildlife_metadata": analysis.get("wildlife_metadata"),
+                    "objects_and_scenes": analysis.get("objects_and_scenes"),
+                    "visual_characteristics": analysis.get("visual_characteristics"),
+                    "keywords": analysis.get("keywords"),
+                    "image_quality": analysis.get("image_quality"),
+                    "uncertain": analysis.get("uncertain"),
+                    "uncertainty_reason": analysis.get("uncertainty_reason"),
+                    "cloud_vision": analysis.get("cloud_vision"),
+                }
+            )
+            media.ai_wildlife_metadata = existing_meta
+            media.review_status = "pending"
+            media.updated_at = now
+
+            # Update persistent monthly API usage record
+            reservation.details = (
+                f"units={len(features)} status=completed features={','.join(features_used)} "
+                f"added_pending_tags={len(added_labels)} ms={media.ai_processing_ms}"
+            )
+            db.commit()
+            db.refresh(media)
+        except Exception:
+            db.rollback()
+            raise
+
+        return MediaService.serialize_media_item(media)
+
+    @classmethod
+    def run_cloud_vision_background_task(
+        cls,
+        media_id: str,
+        user_id: str,
+        image_bytes: Optional[bytes] = None,
+        mime_type: Optional[str] = None,
+        force: bool = False,
+        enable_labels: Optional[bool] = None,
+        enable_objects: Optional[bool] = None,
+        enable_properties: Optional[bool] = None,
+        enable_ocr: Optional[bool] = None,
+        session_factory: Callable[[], Session] = SessionLocal,
+    ) -> None:
+        """Executes Cloud Vision analysis asynchronously via FastAPI BackgroundTasks."""
+        db = session_factory()
+        try:
+            user = db.query(User).filter(User.id == user_id).first()
+            if not user:
+                logger.warning("Background Cloud Vision skipped: user %s not found.", user_id)
+                return
+            cls.trigger_cloud_vision_analysis(
+                db=db,
+                media_id=media_id,
+                user=user,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                force=force,
+                enable_labels=enable_labels,
+                enable_objects=enable_objects,
+                enable_properties=enable_properties,
+                enable_ocr=enable_ocr,
+            )
+        except Exception as exc:
+            logger.warning("Background Cloud Vision failed for media %s: %s", media_id, exc)
+            try:
+                media = db.query(Media).filter(Media.id == media_id).first()
+                if media and media.ai_analysis_status == "processing":
+                    media.ai_analysis_status = "failed"
+                    media.ai_error_message = getattr(exc, "message", str(exc))[:500]
+                    db.commit()
+            except Exception:
+                db.rollback()
+        finally:
+            db.close()

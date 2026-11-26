@@ -87,10 +87,17 @@ export const authService = {
     full_name?: string
     title?: string
     organisation?: string
+    profile_image?: string
   }): Promise<{ user: User; permissions: UserPermissions }> {
     return apiClient<{ user: User; permissions: UserPermissions }>('/api/auth/profile', {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    })
+  },
+
+  async revokeAllSessions(): Promise<{ success: boolean; message: string }> {
+    return apiClient<{ success: boolean; message: string }>('/api/auth/sessions/revoke-all', {
+      method: 'POST',
     })
   },
 

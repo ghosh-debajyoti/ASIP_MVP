@@ -1,11 +1,19 @@
-from typing import Optional, List
-from fastapi import APIRouter, Depends, Query, UploadFile, File
+from typing import Optional, List, Union
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, UploadFile, File
 from sqlalchemy.orm import Session
 from app.database.session import get_db
+from app.models.media import Media
 from app.models.user import User
 from app.schemas.media import MediaItemResponse
-from app.schemas.ai import TagReviewActionRequest, AddManualTagRequest
+from app.schemas.ai import (
+    TagReviewActionRequest,
+    AddManualTagRequest,
+    CloudVisionStatusResponse,
+    CloudVisionBackgroundQueuedResponse,
+)
 from app.services.ai.tagging_service import TaggingService
+from app.services.media.media_service import MediaService
+from app.core.exceptions import NotFoundException
 from app.api.dependencies import get_current_user, require_roles
 
 router = APIRouter(prefix="/ai", tags=["AI Processing & Human Review"])
@@ -115,3 +123,87 @@ def reject_all_media_tags(
     """Bulk rejects all pending suggested tags for a media asset."""
     reviewer_name = payload.reviewer if payload else None
     return TaggingService.reject_all(db, media_id, reviewer_name, current_user)
+
+
+@router.get("/cloud-vision/status", response_model=CloudVisionStatusResponse)
+def get_cloud_vision_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Returns Google Cloud Vision API v1 configuration readiness, feature toggles,
+    and current monthly usage/budget status without ever exposing the API key.
+    """
+    return TaggingService.get_cloud_vision_usage(db)
+
+
+@router.post(
+    "/cloud-vision/analyze/{media_id}",
+    response_model=Union[MediaItemResponse, CloudVisionBackgroundQueuedResponse],
+)
+async def analyze_with_cloud_vision(
+    media_id: str,
+    background_tasks: BackgroundTasks,
+    background: bool = Query(False),
+    force: bool = Query(False),
+    enable_labels: Optional[bool] = Query(None),
+    enable_objects: Optional[bool] = Query(None),
+    enable_properties: Optional[bool] = Query(None),
+    enable_ocr: Optional[bool] = Query(None),
+    file: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
+):
+    """
+    Analyzes an image using official Google Cloud Vision API v1 (Label Detection,
+    Object Localization, Image Properties, OCR). Accepts uploaded image bytes or
+    retrieves accessible Google Drive content securely via Drive API v3.
+    """
+    image_bytes = await file.read() if file is not None else None
+    mime_type = file.content_type if file is not None else None
+
+    if background:
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media item", identifier=media_id)
+        MediaService.ensure_media_access(media, current_user)
+        media.ai_analysis_status = "processing"
+        media.ai_error_message = None
+        db.commit()
+
+        session_factory = db.get_bind()
+        from sqlalchemy.orm import sessionmaker
+
+        bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=session_factory)
+        background_tasks.add_task(
+            TaggingService.run_cloud_vision_background_task,
+            media_id=media_id,
+            user_id=current_user.id,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            force=force,
+            enable_labels=enable_labels,
+            enable_objects=enable_objects,
+            enable_properties=enable_properties,
+            enable_ocr=enable_ocr,
+            session_factory=bound_factory,
+        )
+        return CloudVisionBackgroundQueuedResponse(
+            queued=True,
+            media_id=media_id,
+            status="processing",
+            message="Google Cloud Vision analysis queued for background processing.",
+        )
+
+    return TaggingService.trigger_cloud_vision_analysis(
+        db=db,
+        media_id=media_id,
+        user=current_user,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        force=force,
+        enable_labels=enable_labels,
+        enable_objects=enable_objects,
+        enable_properties=enable_properties,
+        enable_ocr=enable_ocr,
+    )

@@ -15,6 +15,8 @@ SUPPORTED_MIME_TYPES = {
     "image/png",
     "image/webp",
     "image/gif",
+    "image/tiff",
+    "image/heic",
     "video/mp4",
     "video/quicktime",
 }

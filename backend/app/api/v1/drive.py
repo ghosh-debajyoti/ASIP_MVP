@@ -1,7 +1,7 @@
 from typing import Optional, List
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from fastapi.responses import RedirectResponse, JSONResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.database.session import get_db
 from app.models.user import User
@@ -11,11 +11,19 @@ from app.schemas.drive import (
     DriveConnectionResponse,
     DriveConnectResponse,
     DriveFilesListResponse,
+    DriveFileItem,
     DriveImportRequest,
     DriveImportResponse,
+    DriveIntegrationStatusResponse,
+    DrivePublicImportRequest,
+    DrivePublicFolderIndexRequest,
+    DrivePublicFolderIndexResponse,
+    DriveSyncJobStatusResponse,
 )
 from app.services.drive.drive_indexer import DriveIndexerService
 from app.services.drive.multiuser_drive_service import MultiUserDriveService
+from app.services.ai.tagging_service import TaggingService
+from app.core.config import settings
 from app.api.dependencies import get_current_user, require_roles
 
 router = APIRouter(prefix="/drive", tags=["Google Drive Multi-User Integration"])
@@ -262,3 +270,135 @@ def trigger_drive_synchronisation(
     Discovers newly added media files without modifying original Drive files.
     """
     return DriveIndexerService.perform_sync(db, current_user, sync_type="manual")
+
+
+@router.get("/status", response_model=DriveIntegrationStatusResponse)
+def get_drive_integration_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Returns authentic Google Drive API v3 configuration and user connection status.
+    Never exposes backend API keys or OAuth credentials.
+    """
+    return MultiUserDriveService.get_integration_status(db=db, user=current_user)
+
+
+@router.get("/public/folders/{folder_id}", response_model=DriveFilesListResponse)
+def browse_public_drive_folder(
+    folder_id: str,
+    search: Optional[str] = Query(None),
+    mime_filter: Optional[str] = Query("image"),
+    page_size: int = Query(50, ge=1, le=100),
+    page_token: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Lists publicly accessible files and subfolders in a Google Drive folder using the backend API key.
+    Private folders require Google OAuth 2.0 and will return 403/404 from Google Drive.
+    """
+    res = MultiUserDriveService.list_public_folder(
+        db=db,
+        user=current_user,
+        folder_id=folder_id,
+        search=search,
+        mime_filter=mime_filter,
+        page_size=page_size,
+        page_token=page_token,
+    )
+    return DriveFilesListResponse(
+        files=res.get("files", []),
+        next_page_token=res.get("next_page_token"),
+        current_folder=res.get("current_folder"),
+        breadcrumbs=res.get("breadcrumbs", []),
+        total_count=res.get("total_count", 0),
+        success=True,
+    )
+
+
+@router.get("/public/files/{file_id}", response_model=DriveFileItem)
+def get_public_drive_file(
+    file_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    """Retrieves metadata for a publicly accessible Google Drive file via API v3."""
+    return MultiUserDriveService.get_public_file_metadata(user=current_user, file_id=file_id)
+
+
+@router.post("/public/import", response_model=DriveImportResponse)
+def import_public_drive_files(
+    payload: DrivePublicImportRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
+):
+    """
+    Imports selected publicly accessible Google Drive image files into CWS Smart Archive:
+    - Validates image MIME types, file sizes, and duplicates.
+    - Never modifies or deletes original Google Drive files.
+    - Leaves AI analysis status as 'not_analyzed' unless run_cloud_vision=True queues background analysis.
+    """
+    res = MultiUserDriveService.import_public_files(
+        db=db,
+        user=current_user,
+        file_ids=payload.file_ids,
+        share_to_cws=payload.share_to_cws,
+        photographer=payload.photographer,
+        location=payload.location,
+        programme=payload.programme,
+    )
+    if payload.run_cloud_vision and settings.CLOUD_VISION_ENABLED and res.get("imported_items"):
+        bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind())
+        for item in res["imported_items"]:
+            background_tasks.add_task(
+                TaggingService.run_cloud_vision_background_task,
+                media_id=item["id"],
+                user_id=current_user.id,
+                session_factory=bound_factory,
+            )
+    return DriveImportResponse(**res)
+
+
+@router.post("/public/folders/{folder_id}/index", response_model=DrivePublicFolderIndexResponse)
+def index_public_drive_folder(
+    folder_id: str,
+    background_tasks: BackgroundTasks,
+    payload: Optional[DrivePublicFolderIndexRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
+):
+    """
+    Queues in-process background indexing for a publicly accessible Google Drive folder.
+    Persists job progress in SyncLog; note that FastAPI BackgroundTasks does not survive server restarts.
+    """
+    req = payload or DrivePublicFolderIndexRequest()
+    job_info = MultiUserDriveService.start_public_folder_index_job(
+        db=db,
+        user=current_user,
+        folder_id=folder_id,
+    )
+    bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind())
+    background_tasks.add_task(
+        MultiUserDriveService.run_public_folder_index_background,
+        job_id=job_info["job_id"],
+        folder_id=job_info["folder_id"],
+        user_id=current_user.id,
+        share_to_cws=req.share_to_cws,
+        run_cloud_vision=req.run_cloud_vision,
+        photographer=req.photographer,
+        location=req.location,
+        programme=req.programme,
+        session_factory=bound_factory,
+    )
+    return DrivePublicFolderIndexResponse(**job_info)
+
+
+@router.get("/public/sync-jobs/{job_id}", response_model=DriveSyncJobStatusResponse)
+def get_public_sync_job_status(
+    job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Retrieves SyncLog progress for a public Google Drive indexing job."""
+    return MultiUserDriveService.get_sync_job_status(db=db, job_id=job_id)

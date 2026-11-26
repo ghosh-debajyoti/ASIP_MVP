@@ -36,7 +36,7 @@ const PRIMARY_NAV_ITEMS = [
   },
   {
     to: '/profile',
-    label: 'Profile',
+    label: 'My Account',
     icon: UserIcon,
   },
 ] as const

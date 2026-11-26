@@ -2,9 +2,11 @@ import React, { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { authService, UserCreatePayload } from '../services/auth.service'
+import { driveService } from '../services/drive.service'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { UserRole, User } from '../types/user'
+import { DriveFileItem } from '../types/drive'
 import {
   Card,
   CardHeader,
@@ -26,6 +28,10 @@ import {
   Cpu,
   Sliders,
   X,
+  FolderOpen,
+  Image as ImageIcon,
+  Download,
+  ExternalLink,
 } from 'lucide-react'
 
 export const Settings: React.FC = () => {
@@ -50,6 +56,38 @@ export const Settings: React.FC = () => {
   // Admin-authorized server-verified Firebase account linking modal state
   const [linkingUser, setLinkingUser] = useState<User | null>(null)
   const [linkingSaving, setLinkingSaving] = useState(false)
+
+  // Public Google Drive API v3 browser & import state
+  const [driveFolderInput, setDriveFolderInput] = useState('')
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
+  const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([])
+  const [driveNextPageToken, setDriveNextPageToken] = useState<string | undefined>(undefined)
+  const [driveFolderName, setDriveFolderName] = useState<string | null>(null)
+  const [driveLoading, setDriveLoading] = useState(false)
+  const [driveError, setDriveError] = useState<string | null>(null)
+  const [selectedDriveIds, setSelectedDriveIds] = useState<string[]>([])
+  const [importingDrive, setImportingDrive] = useState(false)
+  const [runCloudVisionOnImport, setRunCloudVisionOnImport] = useState(true)
+
+  const {
+    data: driveStatus,
+    isLoading: driveStatusLoading,
+    refetch: refetchDriveStatus,
+  } = useQuery({
+    queryKey: ['driveIntegrationStatus'],
+    queryFn: () => driveService.getIntegrationStatus(),
+    enabled: Boolean(isAuthenticated),
+  })
+
+  const { data: visionStatus } = useQuery({
+    queryKey: ['cloudVisionStatus'],
+    queryFn: () => driveService.getCloudVisionStatus(),
+    enabled: Boolean(isAuthenticated),
+  })
+
+  const canImportDrive =
+    isAuthenticated &&
+    (user?.role === 'admin' || user?.role === 'editor' || user?.role === 'reviewer')
 
   // Live backend health check
   const {
@@ -288,28 +326,312 @@ export const Settings: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* 3. Storage Integration (Inactive Phase Notice - zero fake connected data) */}
+      {/* 3. Cloud Storage Integration (Google Drive API v3) */}
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between">
+        <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <Cloud className="w-4 h-4 text-slate-500" />
               <CardTitle>Cloud Storage Connection (Google Drive)</CardTitle>
             </div>
             <CardDescription>
-              Non-destructive media indexing source configuration.
+              Google Drive API v3 public-resource indexing and OAuth 2.0 readiness.
             </CardDescription>
           </div>
-          <Badge variant="neutral" size="sm">
-            Inactive
-          </Badge>
+          {driveStatusLoading ? (
+            <Badge variant="neutral" size="sm">Checking...</Badge>
+          ) : driveStatus?.private_drive_access_available ? (
+            <Badge variant="success" size="sm">OAuth Connected</Badge>
+          ) : driveStatus?.api_key_configured ? (
+            <Badge variant="info" size="sm">API Key Ready (Public Only)</Badge>
+          ) : (
+            <Badge variant="neutral" size="sm">Not Configured</Badge>
+          )}
         </CardHeader>
-        <CardContent>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            Google Drive OAuth connection management is currently inactive in the interface and
-            reserved for its dedicated integration phase. Existing indexed media records remain
-            discoverable in the Media Library.
-          </p>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-slate-400">Google Drive API v3 (Public Resources)</div>
+              <div className="font-semibold text-slate-900 mt-1">
+                {driveStatus?.api_key_configured ? 'Configured on Backend' : 'Not Configured'}
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-slate-400">Private Drive OAuth 2.0</div>
+              <div className="font-semibold text-slate-900 mt-1">
+                {driveStatus?.user_connected && driveStatus.google_email
+                  ? `Connected (${driveStatus.google_email})`
+                  : 'Not Connected (OAuth Deferred)'}
+              </div>
+            </div>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-slate-400">Cloud Vision v1 Monthly Cap</div>
+              <div className="font-semibold text-slate-900 mt-1">
+                {visionStatus
+                  ? `${visionStatus.monthly_feature_units_used} / ${visionStatus.monthly_request_limit} units`
+                  : 'Checking...'}
+              </div>
+            </div>
+          </div>
+
+          {driveStatus?.oauth_notice && (
+            <Alert variant="warning" title="Private Drive Access Requires Google OAuth 2.0">
+              {driveStatus.oauth_notice}
+            </Alert>
+          )}
+
+          {driveStatus?.api_key_configured && (
+            <div className="space-y-3 pt-1 border-t border-slate-100">
+              <div className="text-xs font-semibold text-slate-800">
+                Browse & Import Public Google Drive Folder
+              </div>
+              <form
+                onSubmit={async e => {
+                  e.preventDefault()
+                  const fid = driveFolderInput.trim()
+                  if (!fid) return
+                  setDriveLoading(true)
+                  setDriveError(null)
+                  setSelectedDriveIds([])
+                  try {
+                    const res = await driveService.listPublicFolder(fid, { mimeFilter: 'image', pageSize: 25 })
+                    setActiveFolderId(fid)
+                    setDriveFiles(res.files)
+                    setDriveNextPageToken(res.next_page_token)
+                    setDriveFolderName(res.current_folder?.name || fid)
+                  } catch (err: any) {
+                    setDriveFiles([])
+                    setDriveNextPageToken(undefined)
+                    setDriveFolderName(null)
+                    setDriveError(err?.message || 'Unable to access the specified Google Drive folder.')
+                  } finally {
+                    setDriveLoading(false)
+                  }
+                }}
+                className="flex flex-col sm:flex-row gap-2"
+              >
+                <input
+                  type="text"
+                  value={driveFolderInput}
+                  onChange={e => setDriveFolderInput(e.target.value)}
+                  placeholder="Enter public Google Drive Folder ID"
+                  className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  disabled={driveLoading || !driveFolderInput.trim()}
+                  leftIcon={<FolderOpen className="w-3.5 h-3.5" />}
+                >
+                  {driveLoading ? 'Loading...' : 'Browse Folder'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => refetchDriveStatus()}
+                  leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                >
+                  Status
+                </Button>
+              </form>
+
+              {driveError && (
+                <Alert variant="error" title="Google Drive Request Failed">
+                  {driveError}
+                </Alert>
+              )}
+
+              {activeFolderId && !driveError && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="bg-slate-50 px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-700 truncate">
+                      Folder: {driveFolderName || activeFolderId}
+                    </span>
+                    {canImportDrive && selectedDriveIds.length > 0 && (
+                      <div className="flex items-center gap-3">
+                        <label className="flex items-center gap-1.5 text-slate-600">
+                          <input
+                            type="checkbox"
+                            checked={runCloudVisionOnImport}
+                            onChange={e => setRunCloudVisionOnImport(e.target.checked)}
+                            className="rounded border-slate-300"
+                          />
+                          <span>Run Cloud Vision</span>
+                        </label>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          disabled={importingDrive}
+                          leftIcon={<Download className="w-3.5 h-3.5" />}
+                          onClick={async () => {
+                            setImportingDrive(true)
+                            try {
+                              const res = await driveService.importPublicFiles({
+                                file_ids: selectedDriveIds,
+                                share_to_cws: true,
+                                run_cloud_vision: runCloudVisionOnImport,
+                              })
+                              showToast({
+                                type: 'success',
+                                title: 'Drive Import Complete',
+                                message: res.message,
+                              })
+                              setSelectedDriveIds([])
+                              queryClient.invalidateQueries({ queryKey: ['media'] })
+                              queryClient.invalidateQueries({ queryKey: ['mediaList'] })
+                              queryClient.invalidateQueries({ queryKey: ['cloudVisionStatus'] })
+                              queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
+                            // Refresh folder listing to reflect already_imported flags
+                            const refreshed = await driveService.listPublicFolder(activeFolderId, {
+                              mimeFilter: 'image',
+                              pageSize: 25,
+                            })
+                            setDriveFiles(refreshed.files)
+                            setDriveNextPageToken(refreshed.next_page_token)
+                          } catch (err: any) {
+                            showToast({
+                              type: 'error',
+                              title: 'Drive Import Failed',
+                              message: err?.message || 'Failed to import selected Drive files.',
+                            })
+                          } finally {
+                            setImportingDrive(false)
+                          }
+                        }}
+                        >
+                          {importingDrive
+                            ? 'Importing...'
+                            : `Import Selected (${selectedDriveIds.length})`}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {driveFiles.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400">
+                      No accessible image files or subfolders found in this folder.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                      {driveFiles.map(file => {
+                        const isSelected = selectedDriveIds.includes(file.id)
+                        return (
+                          <div
+                            key={file.id}
+                            className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs hover:bg-slate-50"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {file.is_folder ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setDriveFolderInput(file.id)
+                                    setDriveLoading(true)
+                                    setDriveError(null)
+                                    setSelectedDriveIds([])
+                                    try {
+                                      const res = await driveService.listPublicFolder(file.id, {
+                                        mimeFilter: 'image',
+                                        pageSize: 25,
+                                      })
+                                      setActiveFolderId(file.id)
+                                      setDriveFiles(res.files)
+                                      setDriveNextPageToken(res.next_page_token)
+                                      setDriveFolderName(res.current_folder?.name || file.name)
+                                    } catch (err: any) {
+                                      setDriveError(err?.message || 'Unable to open subfolder.')
+                                    } finally {
+                                      setDriveLoading(false)
+                                    }
+                                  }}
+                                  className="flex items-center gap-2 text-cws-navy font-medium hover:underline truncate"
+                                >
+                                  <FolderOpen className="w-4 h-4 shrink-0" />
+                                  <span className="truncate">{file.name}</span>
+                                </button>
+                              ) : (
+                                <>
+                                  {canImportDrive && (
+                                    <input
+                                      type="checkbox"
+                                      disabled={Boolean(file.already_imported)}
+                                      checked={isSelected}
+                                      onChange={e => {
+                                        setSelectedDriveIds(prev =>
+                                          e.target.checked
+                                            ? [...prev, file.id]
+                                            : prev.filter(id => id !== file.id)
+                                        )
+                                      }}
+                                      className="rounded border-slate-300"
+                                    />
+                                  )}
+                                  <ImageIcon className="w-4 h-4 text-slate-400 shrink-0" />
+                                  <span className="truncate text-slate-800">{file.name}</span>
+                                  <span className="text-[11px] text-slate-400 shrink-0">
+                                    {file.mime_type}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {file.already_imported && (
+                                <Badge variant="success" size="sm">Imported</Badge>
+                              )}
+                              {file.web_view_link && (
+                                <a
+                                  href={file.web_view_link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-slate-400 hover:text-slate-700"
+                                  title="Open in Google Drive"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {driveNextPageToken && (
+                    <div className="p-2.5 bg-slate-50 border-t border-slate-200 text-center">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={driveLoading}
+                        onClick={async () => {
+                          setDriveLoading(true)
+                          try {
+                            const res = await driveService.listPublicFolder(activeFolderId, {
+                              mimeFilter: 'image',
+                              pageSize: 25,
+                              pageToken: driveNextPageToken,
+                            })
+                            setDriveFiles(prev => [...prev, ...res.files])
+                            setDriveNextPageToken(res.next_page_token)
+                          } catch (err: any) {
+                            setDriveError(err?.message || 'Failed to load next page.')
+                          } finally {
+                            setDriveLoading(false)
+                          }
+                        }}
+                      >
+                        Load More
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

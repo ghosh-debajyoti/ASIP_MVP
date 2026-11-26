@@ -90,6 +90,22 @@ export const MediaCard: React.FC<MediaCardProps> = ({
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+          <Badge
+            variant={
+              item.ai_analysis_status === 'completed'
+                ? 'success'
+                : item.ai_analysis_status === 'processing'
+                ? 'info'
+                : item.ai_analysis_status === 'failed'
+                ? 'danger'
+                : item.ai_analysis_status === 'uncertain'
+                ? 'warning'
+                : 'neutral'
+            }
+            size="sm"
+          >
+            AI: {item.ai_analysis_status.replace('_', ' ')}
+          </Badge>
           {item.review_status === 'verified' ? (
             <Badge variant="success" size="sm" icon={<CheckCircle2 className="w-3 h-3" />}>
               Verified
@@ -203,9 +219,22 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <span className="text-[11px] text-slate-400 capitalize">
+            <Badge
+              variant={
+                item.ai_analysis_status === 'completed'
+                  ? 'success'
+                  : item.ai_analysis_status === 'processing'
+                  ? 'info'
+                  : item.ai_analysis_status === 'failed'
+                  ? 'danger'
+                  : item.ai_analysis_status === 'uncertain'
+                  ? 'warning'
+                  : 'neutral'
+              }
+              size="sm"
+            >
               AI: {item.ai_analysis_status.replace('_', ' ')}
-            </span>
+            </Badge>
 
             <Link
               to={`/media/${item.id}`}

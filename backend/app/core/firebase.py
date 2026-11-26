@@ -1,6 +1,9 @@
+import logging
 import os
 import threading
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger("cws.firebase")
 
 import firebase_admin
 from firebase_admin import auth as firebase_auth
@@ -260,3 +263,22 @@ def verify_firebase_identity(
         "email": fb_email,
         "email_verified": email_verified,
     }
+
+
+def revoke_firebase_user_sessions(firebase_uid: str) -> bool:
+    """
+    Revokes all refresh tokens and sessions for a user via Firebase Admin SDK.
+    Fails safely if credentials are not configured or token revocation cannot be reached.
+    """
+    uid_clean = (firebase_uid or "").strip()
+    if not uid_clean:
+        return False
+
+    try:
+        app = get_firebase_app()
+        firebase_auth.revoke_refresh_tokens(uid_clean, app=app)
+        return True
+    except Exception as exc:
+        logger.warning("Could not revoke Firebase refresh tokens for uid=%s: %s", uid_clean, exc)
+        return False
+

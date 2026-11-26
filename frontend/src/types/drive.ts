@@ -82,6 +82,7 @@ export interface DriveImportRequest {
   photographer?: string
   location?: string
   programme?: string
+  run_cloud_vision?: boolean
 }
 
 export interface DriveImportResponse {
@@ -114,4 +115,53 @@ export interface DriveSyncHistoryItem {
   files_skipped: number
   triggered_by?: string
   error_details?: string
+}
+
+export interface DriveIntegrationStatus {
+  api_key_configured: boolean
+  oauth_configured: boolean
+  public_drive_access_available: boolean
+  private_drive_access_available: boolean
+  user_connected: boolean
+  connection_status: 'active' | 'disconnected' | 'expired'
+  google_email?: string | null
+  supported_image_mime_types: string[]
+  max_import_file_size_bytes: number
+  oauth_notice?: string | null
+  success: boolean
+}
+
+export interface CloudVisionStatus {
+  enabled: boolean
+  api_key_configured: boolean
+  features: {
+    labels: boolean
+    objects: boolean
+    image_properties: boolean
+    ocr: boolean
+  }
+  monthly_requests_used: number
+  monthly_feature_units_used: number
+  monthly_request_limit: number
+  remaining_budget: number
+  month: string
+  success: boolean
+}
+
+export interface DrivePublicFolderIndexResponse {
+  job_id: string
+  folder_id: string
+  folder_name: string
+  status: string
+  execution_mode: string
+  durable: boolean
+  message: string
+  success: boolean
+}
+
+export interface DriveSyncJobStatus extends DriveSyncHistoryItem {
+  execution_mode: string
+  durable: boolean
+  error_count: number
+  success: boolean
 }

@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { mediaService } from '../services/media.service'
+import { driveService } from '../services/drive.service'
 import { aiReviewService } from '../services/ai-review.service'
 import {
   ChevronLeft,
@@ -46,18 +47,32 @@ export const MediaDetails: React.FC = () => {
     queryKey: ['mediaItem', id],
     queryFn: () => mediaService.getMediaById(id!),
     enabled: Boolean(id),
+    refetchInterval: query =>
+      query.state.data?.ai_analysis_status === 'processing' ? 2500 : false,
   })
 
   const aiTaggingMutation = useMutation({
-    mutationFn: () => mediaService.triggerAITagging(id!, true),
-    onSuccess: updated => {
-      queryClient.setQueryData(['mediaItem', id], updated)
+    mutationFn: () => {
+      const alreadyAnalyzed =
+        media?.ai_model === 'google-cloud-vision-v1' &&
+        (media?.ai_analysis_status === 'completed' || media?.ai_analysis_status === 'uncertain')
+      return driveService.analyzeMediaWithCloudVision(id!, {
+        background: true,
+        force: alreadyAnalyzed,
+      })
+    },
+    onSuccess: result => {
+      queryClient.invalidateQueries({ queryKey: ['mediaItem', id] })
       queryClient.invalidateQueries({ queryKey: ['media'] })
+      queryClient.invalidateQueries({ queryKey: ['cloudVisionStatus'] })
       queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
+      const isQueued = 'queued' in result && result.queued
       showToast({
         type: 'success',
-        title: 'AI Analysis Complete',
-        message: 'Structured AI suggestions generated for review.',
+        title: isQueued ? 'Cloud Vision Analysis Queued' : 'Cloud Vision Analysis Complete',
+        message: isQueued
+          ? 'Processing with Google Cloud Vision v1 in the background.'
+          : 'Structured AI suggestions generated for review.',
       })
     },
     onError: err => {
@@ -443,6 +458,8 @@ export const MediaDetails: React.FC = () => {
                 variant={
                   media.ai_analysis_status === 'completed'
                     ? 'success'
+                    : media.ai_analysis_status === 'processing'
+                    ? 'info'
                     : media.ai_analysis_status === 'failed'
                     ? 'danger'
                     : media.ai_analysis_status === 'uncertain'
@@ -523,6 +540,22 @@ export const MediaDetails: React.FC = () => {
                   )}
                 </div>
               )}
+
+              {media.ai_wildlife_metadata?.cloud_vision?.objects &&
+                media.ai_wildlife_metadata.cloud_vision.objects.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    <span className="text-xs text-slate-400 font-medium">
+                      Localized Objects (Cloud Vision)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {media.ai_wildlife_metadata.cloud_vision.objects.map((obj, idx) => (
+                        <Badge key={`${obj.name}-${idx}`} variant="neutral" size="sm">
+                          {obj.name} · {Math.round(obj.confidence * 100)}%
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
               {media.ai_model && (
                 <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-400">
