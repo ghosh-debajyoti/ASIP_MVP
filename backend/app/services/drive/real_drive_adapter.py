@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import status
@@ -63,11 +64,20 @@ class RealGoogleDriveAdapter(BaseDriveAdapter):
     ):
         self.access_token = access_token
         self.refresh_token = refresh_token
+        self.token_expiry = token_expiry
         self.api_key = api_key.strip() if isinstance(api_key, str) else None
         self.service = None
         self.auth_mode: Optional[str] = None
         self._init_error: Optional[str] = None
         self._init_service()
+
+    @staticmethod
+    def _to_naive_utc(value: Optional[Any]) -> Optional[datetime]:
+        if not value or not isinstance(value, datetime):
+            return None
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
 
     def _init_service(self) -> None:
         try:
@@ -83,6 +93,7 @@ class RealGoogleDriveAdapter(BaseDriveAdapter):
                     client_id=settings.GOOGLE_CLIENT_ID,
                     client_secret=settings.GOOGLE_CLIENT_SECRET,
                     scopes=settings.GOOGLE_DRIVE_SCOPES.split(),
+                    expiry=self._to_naive_utc(self.token_expiry),
                 )
                 if creds.expired and creds.refresh_token:
                     creds.refresh(Request())
@@ -180,20 +191,34 @@ class RealGoogleDriveAdapter(BaseDriveAdapter):
                 error_code="DRIVE_QUOTA_EXCEEDED",
             )
 
+        if http_status == 401:
+            raise CWSException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                message="Google Drive authorization has expired or was revoked. Please reconnect your Google Drive account.",
+                error_code="DRIVE_TOKEN_EXPIRED",
+            )
+
         if http_status == 403:
+            msg = (
+                "Access denied by your connected Google Drive account for this resource."
+                if self.auth_mode == "oauth"
+                else "Access denied by Google Drive. Ensure the resource is publicly shared or connect your Google Drive account via OAuth 2.0."
+            )
             raise CWSException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                message=(
-                    "Access denied by Google Drive. Ensure the resource is publicly shared or "
-                    "wait until individual Google OAuth 2.0 is connected."
-                ),
+                message=msg,
                 error_code="DRIVE_PERMISSION_DENIED",
             )
 
         if http_status == 404:
+            not_found_msg = (
+                "Google Drive file or folder was not found in your authorized Drive."
+                if self.auth_mode == "oauth"
+                else "Google Drive file or folder was not found or is not publicly accessible."
+            )
             raise CWSException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                message="Google Drive file or folder was not found or is not publicly accessible.",
+                message=not_found_msg,
                 error_code="DRIVE_RESOURCE_NOT_FOUND",
             )
 

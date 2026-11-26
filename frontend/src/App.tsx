@@ -11,6 +11,7 @@ import { LoginPage } from './pages/auth/LoginPage'
 import { RegisterPage } from './pages/auth/RegisterPage'
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage'
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage'
+import { PrivacyPolicy } from './pages/PrivacyPolicy'
 
 // Four Primary Pages (+ Media Detail view & NotFound)
 import { Dashboard } from './pages/Dashboard'
@@ -37,11 +38,12 @@ export const App: React.FC = () => {
         <ToastProvider>
           <BrowserRouter>
             <Routes>
-              {/* Public Authentication Routes */}
+              {/* Public Authentication & Policy Routes */}
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
+              <Route path="/privacy-policy" element={<PrivacyPolicy />} />
 
               {/* Protected Application Routes */}
               <Route element={<ProtectedRoute />}>

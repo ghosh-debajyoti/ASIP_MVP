@@ -314,6 +314,10 @@ def test_render_blueprint_yaml_configuration():
     assert "CORS_ORIGINS" in content
     assert "ADMIN_EMAIL" in content
     assert "ADMIN_FIREBASE_UID" in content
+    assert "GOOGLE_CLIENT_ID" in content
+    assert "GOOGLE_CLIENT_SECRET" in content
+    assert "GOOGLE_DRIVE_REDIRECT_URI" in content
+    assert "ENCRYPTION_KEY" in content
 
 
 def test_admin_sync_lockout_prevention_with_configured_settings(client, db_session):

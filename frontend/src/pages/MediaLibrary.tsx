@@ -12,6 +12,7 @@ import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
 import { Modal } from '../components/ui/Modal'
 import { Alert } from '../components/ui/Alert'
+import { PersonalDriveBrowser } from '../components/drive/PersonalDriveBrowser'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import {
@@ -33,6 +34,8 @@ export const MediaLibrary: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const [previewItem, setPreviewItem] = useState<MediaItem | null>(null)
   const [showIndexModal, setShowIndexModal] = useState(false)
+  const [driveModalTab, setDriveModalTab] = useState<'personal' | 'public'>('personal')
+  const [connectingDrive, setConnectingDrive] = useState(false)
   const [folderIdInput, setFolderIdInput] = useState('')
   const [runVisionOnIndex, setRunVisionOnIndex] = useState(true)
   const [startingIndex, setStartingIndex] = useState(false)
@@ -86,11 +89,46 @@ export const MediaLibrary: React.FC = () => {
     enabled: isAuthenticated,
   })
 
+  const { data: driveConnection, refetch: refetchDriveConn } = useQuery({
+    queryKey: ['driveConnection'],
+    queryFn: () => driveService.getConnection(),
+    enabled: isAuthenticated,
+  })
+
   const { data: visionStatus, refetch: refetchVisionStatus } = useQuery({
     queryKey: ['cloudVisionStatus'],
     queryFn: () => driveService.getCloudVisionStatus(),
     enabled: isAuthenticated,
   })
+
+  // Handle URL return query params from Google OAuth redirect
+  useEffect(() => {
+    const connected = searchParams.get('drive_connected')
+    const emailParam = searchParams.get('email')
+    const errorParam = searchParams.get('drive_error')
+
+    if (connected === 'true') {
+      showToast({
+        type: 'success',
+        title: 'Google Drive Connected',
+        message: `Your Google Drive account ${emailParam ? `(${emailParam}) ` : ''}is active.`,
+      })
+      refetchDriveConn()
+      const newParams = new URLSearchParams(searchParams)
+      newParams.delete('drive_connected')
+      newParams.delete('email')
+      setSearchParams(newParams, { replace: true })
+    } else if (errorParam) {
+      showToast({
+        type: 'error',
+        title: 'Google Drive Connection Failed',
+        message: `Unable to link Google Drive: ${errorParam}`,
+      })
+      const newParams = new URLSearchParams(searchParams)
+      newParams.delete('drive_error')
+      setSearchParams(newParams, { replace: true })
+    }
+  }, [searchParams, setSearchParams, showToast, refetchDriveConn])
 
   const canIndexPublicDrive =
     isAuthenticated &&
@@ -102,7 +140,7 @@ export const MediaLibrary: React.FC = () => {
 
     const poll = async () => {
       try {
-        const job = await driveService.getPublicSyncJobStatus(activeSyncJobId)
+        const job = await driveService.getSyncJobStatus(activeSyncJobId)
         if (cancelled) return
         setActiveSyncJob(job)
         if (job.status !== 'syncing') {
@@ -227,14 +265,17 @@ export const MediaLibrary: React.FC = () => {
           </p>
         </div>
 
-        {canIndexPublicDrive && driveStatus?.api_key_configured && (
+        {canIndexPublicDrive && (
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setShowIndexModal(true)}
+            onClick={() => {
+              setDriveModalTab(driveConnection?.connected || !driveStatus?.api_key_configured ? 'personal' : 'public')
+              setShowIndexModal(true)
+            }}
             leftIcon={<FolderOpen className="w-4 h-4" />}
           >
-            Index Public Drive Folder
+            Import / Index Google Drive
           </Button>
         )}
       </div>
@@ -244,15 +285,78 @@ export const MediaLibrary: React.FC = () => {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
             <Cloud className="w-4 h-4 text-slate-500" />
+            <span className="text-slate-500">My Drive (OAuth):</span>
+            <Badge
+              variant={
+                driveConnection?.connected
+                  ? 'success'
+                  : driveConnection?.connection_status === 'expired'
+                  ? 'warning'
+                  : 'neutral'
+              }
+              size="sm"
+            >
+              {driveConnection?.connected
+                ? `Connected (${driveConnection.google_email || 'Active'})`
+                : driveConnection?.connection_status === 'expired'
+                ? `Expired (${driveConnection.google_email || 'Reconnect'})`
+                : 'Not Connected'}
+            </Badge>
+            {driveConnection?.connected ? (
+              <div className="inline-flex items-center gap-2 ml-1">
+                {canIndexPublicDrive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDriveModalTab('personal')
+                      setShowIndexModal(true)
+                    }}
+                    className="text-xs font-medium text-cws-navy hover:underline"
+                  >
+                    Browse
+                  </button>
+                )}
+                <Link to="/settings" className="text-xs text-slate-500 hover:text-cws-navy hover:underline">
+                  Manage
+                </Link>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={connectingDrive}
+                onClick={async () => {
+                  setConnectingDrive(true)
+                  try {
+                    const res =
+                      driveConnection?.connection_status === 'expired'
+                        ? await driveService.reconnect({ returnTo: '/media' })
+                        : await driveService.getConnectUrl({ returnTo: '/media' })
+                    if (res.auth_url) {
+                      window.location.href = res.auth_url
+                    }
+                  } catch (err: any) {
+                    showToast({
+                      type: 'error',
+                      title: 'Google Drive Connection Error',
+                      message: err?.message || 'Unable to initiate Google Drive sign-in.',
+                    })
+                    setConnectingDrive(false)
+                  }
+                }}
+                className="text-xs font-medium text-cws-navy hover:underline ml-1 disabled:opacity-50"
+              >
+                {connectingDrive
+                  ? 'Connecting...'
+                  : driveConnection?.connection_status === 'expired'
+                  ? 'Reconnect'
+                  : 'Connect Google Drive'}
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
             <span className="text-slate-500">Public Drive:</span>
             <Badge variant={driveStatus?.api_key_configured ? 'success' : 'neutral'} size="sm">
               {driveStatus?.api_key_configured ? 'API Key Ready' : 'Not Configured'}
-            </Badge>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="text-slate-500">Private Drive:</span>
-            <Badge variant={driveStatus?.private_drive_access_available ? 'success' : 'warning'} size="sm">
-              {driveStatus?.private_drive_access_available ? 'OAuth Connected' : 'OAuth Deferred'}
             </Badge>
           </div>
           <div className="flex items-center gap-1.5">
@@ -442,89 +546,207 @@ export const MediaLibrary: React.FC = () => {
         </Modal>
       )}
 
-      {/* Index Public Google Drive Folder Modal */}
+      {/* Import / Index Google Drive Modal (Personal OAuth & Public Folder Tabs) */}
       <Modal
         isOpen={showIndexModal}
         onClose={() => setShowIndexModal(false)}
-        title="Index Public Google Drive Folder"
-        description="Indexes accessible images from a publicly shared Drive folder without modifying Drive files. Private folders require Google OAuth 2.0 (deferred)."
+        title="Import & Index from Google Drive"
+        description="Browse and index images from your connected personal Google Drive (OAuth 2.0) or a publicly shared Drive folder without modifying original Drive files."
+        maxWidth="xl"
       >
-        <form
-          onSubmit={async e => {
-            e.preventDefault()
-            const fid = folderIdInput.trim()
-            if (!fid) return
-            setStartingIndex(true)
-            try {
-              const job = await driveService.indexPublicFolder(fid, {
-                shareToCws: true,
-                runCloudVision: runVisionOnIndex,
-              })
-              setActiveSyncJobId(job.job_id)
-              setActiveSyncJob({
-                id: job.job_id,
-                started_at: new Date().toISOString(),
-                status: job.status,
-                files_scanned: 0,
-                files_added: 0,
-                files_updated: 0,
-                files_skipped: 0,
-                execution_mode: job.execution_mode,
-                durable: job.durable,
-                error_count: 0,
-                success: true,
-              })
-              showToast({
-                type: 'success',
-                title: 'Indexing Started',
-                message: job.message,
-              })
-              setShowIndexModal(false)
-              setFolderIdInput('')
-            } catch (err: any) {
-              showToast({
-                type: 'error',
-                title: 'Folder Indexing Failed',
-                message: err?.message || 'Unable to access public Google Drive folder.',
-              })
-            } finally {
-              setStartingIndex(false)
-            }
-          }}
-          className="space-y-4 text-xs"
-        >
-          <Alert variant="info" title="In-Process Background Execution">
-            Folder indexing runs in-process on the backend and skips duplicate Drive file IDs. Private folders cannot be accessed until Google OAuth 2.0 is enabled.
-          </Alert>
-          <div>
-            <label className="block font-medium text-slate-700 mb-1">Public Google Drive Folder ID</label>
-            <input
-              type="text"
-              required
-              value={folderIdInput}
-              onChange={e => setFolderIdInput(e.target.value)}
-              placeholder="e.g. 1AbCdEfGhIjKlMnOpQrStUvWxYz"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
-            />
+        <div className="space-y-4">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setDriveModalTab('personal')}
+              className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                driveModalTab === 'personal'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              My Google Drive (OAuth 2.0)
+            </button>
+            <button
+              type="button"
+              onClick={() => setDriveModalTab('public')}
+              className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                driveModalTab === 'public'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Public Folder ID (API Key)
+            </button>
           </div>
-          <label className="flex items-center gap-2 text-slate-700">
-            <input
-              type="checkbox"
-              checked={runVisionOnIndex}
-              onChange={e => setRunVisionOnIndex(e.target.checked)}
-              className="rounded border-slate-300"
-            />
-            <span>Run Cloud Vision (Label Detection & Object Localization) on newly imported images</span>
-          </label>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setShowIndexModal(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" size="sm" isLoading={startingIndex}>
-              Start Background Index
-            </Button>
-          </div>
-        </form>
+
+          {driveModalTab === 'personal' ? (
+            driveConnection?.connected ? (
+              <PersonalDriveBrowser
+                canImport={canIndexPublicDrive}
+                maxHeightClass="max-h-80"
+                onImportSuccess={() => {
+                  queryClient.invalidateQueries({ queryKey: ['media'] })
+                  queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
+                  refetchVisionStatus()
+                }}
+                onIndexJobStarted={job => {
+                  setActiveSyncJobId(job.job_id)
+                  setActiveSyncJob({
+                    id: job.job_id,
+                    started_at: new Date().toISOString(),
+                    status: job.status,
+                    files_scanned: 0,
+                    files_added: 0,
+                    files_updated: 0,
+                    files_skipped: 0,
+                    execution_mode: job.execution_mode,
+                    durable: job.durable,
+                    error_count: 0,
+                    success: true,
+                  })
+                  setShowIndexModal(false)
+                }}
+                onReconnectRequested={async () => {
+                  const res = await driveService.reconnect({ returnTo: '/media' })
+                  if (res.auth_url) window.location.href = res.auth_url
+                }}
+              />
+            ) : (
+              <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-center space-y-3 text-xs">
+                <Cloud className="w-8 h-8 text-cws-navy mx-auto" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-slate-900 text-sm">
+                    {driveConnection?.connection_status === 'expired'
+                      ? 'Google Drive Authorization Expired'
+                      : 'Connect Your Google Drive Account'}
+                  </div>
+                  <p className="text-slate-500 max-w-md mx-auto">
+                    Authorize read-only access (<code>drive.readonly</code>) to browse your private camera trap folders and import images into CWS SMART ARCHIVE. Original Drive files are never modified or deleted.
+                  </p>
+                </div>
+                {!driveStatus?.oauth_configured && (
+                  <div className="text-xs text-amber-800 bg-amber-50 rounded-lg p-2.5 border border-amber-200 max-w-md mx-auto text-left">
+                    <span className="font-semibold">Backend Configuration Notice:</span> Ensure <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, and <code>GOOGLE_DRIVE_REDIRECT_URI</code> are configured in your Render backend environment.
+                  </div>
+                )}
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={connectingDrive}
+                    onClick={async () => {
+                      setConnectingDrive(true)
+                      try {
+                        const res =
+                          driveConnection?.connection_status === 'expired'
+                            ? await driveService.reconnect({ returnTo: '/media' })
+                            : await driveService.getConnectUrl({ returnTo: '/media' })
+                        if (res.auth_url) window.location.href = res.auth_url
+                      } catch (err: any) {
+                        showToast({
+                          type: 'error',
+                          title: 'Connection Error',
+                          message: err?.message || 'Unable to start Google OAuth flow.',
+                        })
+                        setConnectingDrive(false)
+                      }
+                    }}
+                    leftIcon={<Cloud className="w-3.5 h-3.5" />}
+                  >
+                    {connectingDrive
+                      ? 'Connecting...'
+                      : driveConnection?.connection_status === 'expired'
+                      ? 'Reconnect Google Drive'
+                      : 'Connect Google Drive'}
+                  </Button>
+                </div>
+              </div>
+            )
+          ) : !driveStatus?.api_key_configured ? (
+            <Alert variant="warning" title="Google Drive API Key Not Configured">
+              Public folder indexing requires <code>GOOGLE_DRIVE_API_KEY</code> on the backend. Use the <strong>My Google Drive (OAuth 2.0)</strong> tab to access your authorized folders.
+            </Alert>
+          ) : (
+            <form
+              onSubmit={async e => {
+                e.preventDefault()
+                const fid = folderIdInput.trim()
+                if (!fid) return
+                setStartingIndex(true)
+                try {
+                  const job = await driveService.indexPublicFolder(fid, {
+                    shareToCws: true,
+                    runCloudVision: runVisionOnIndex,
+                  })
+                  setActiveSyncJobId(job.job_id)
+                  setActiveSyncJob({
+                    id: job.job_id,
+                    started_at: new Date().toISOString(),
+                    status: job.status,
+                    files_scanned: 0,
+                    files_added: 0,
+                    files_updated: 0,
+                    files_skipped: 0,
+                    execution_mode: job.execution_mode,
+                    durable: job.durable,
+                    error_count: 0,
+                    success: true,
+                  })
+                  showToast({
+                    type: 'success',
+                    title: 'Indexing Started',
+                    message: job.message,
+                  })
+                  setShowIndexModal(false)
+                  setFolderIdInput('')
+                } catch (err: any) {
+                  showToast({
+                    type: 'error',
+                    title: 'Folder Indexing Failed',
+                    message: err?.message || 'Unable to access public Google Drive folder.',
+                  })
+                } finally {
+                  setStartingIndex(false)
+                }
+              }}
+              className="space-y-4 text-xs"
+            >
+              <Alert variant="info" title="In-Process Background Execution">
+                Public folder indexing runs in-process on the backend and skips duplicate Drive file IDs. For private folders, switch to the <strong>My Google Drive (OAuth 2.0)</strong> tab.
+              </Alert>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Public Google Drive Folder ID</label>
+                <input
+                  type="text"
+                  required
+                  value={folderIdInput}
+                  onChange={e => setFolderIdInput(e.target.value)}
+                  placeholder="e.g. 1AbCdEfGhIjKlMnOpQrStUvWxYz"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-cws-navy/20 focus:border-cws-navy"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={runVisionOnIndex}
+                  onChange={e => setRunVisionOnIndex(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Run Cloud Vision (Label Detection & Object Localization) on newly imported images</span>
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowIndexModal(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="sm" isLoading={startingIndex}>
+                  Start Background Index
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
       </Modal>
     </div>
   )

@@ -1,4 +1,5 @@
 from typing import Optional, List
+from urllib.parse import urlencode
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 from fastapi.responses import RedirectResponse, JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
@@ -21,18 +22,59 @@ from app.schemas.drive import (
     DriveSyncJobStatusResponse,
 )
 from app.services.drive.drive_indexer import DriveIndexerService
-from app.services.drive.multiuser_drive_service import MultiUserDriveService
+from app.services.drive.multiuser_drive_service import MultiUserDriveService, _sanitize_return_to
 from app.services.ai.tagging_service import TaggingService
-from app.core.config import settings
 from app.api.dependencies import get_current_user, require_roles
 
 router = APIRouter(prefix="/drive", tags=["Google Drive Multi-User Integration"])
+
+
+def _is_localhost_url(url: Optional[str]) -> bool:
+    cleaned = (url or "").strip().lower()
+    return (
+        not cleaned
+        or "localhost" in cleaned
+        or "127.0.0.1" in cleaned
+        or "testserver" in cleaned
+    )
+
+
+def _resolve_oauth_redirect_uri(request: Request, explicit_redirect_uri: Optional[str] = None) -> str:
+    """
+    Resolves the OAuth callback URI:
+    - Uses explicitly configured non-localhost GOOGLE_DRIVE_REDIRECT_URI (e.g. Render HTTPS URL).
+    - If backend config still points to localhost while serving a remote host (like onrender.com),
+      dynamically derives https://<forwarded_host>/api/drive/callback.
+    - Rejects untrusted arbitrary redirect_uri overrides in production.
+    """
+    configured_uri = (settings.GOOGLE_DRIVE_REDIRECT_URI or "").strip()
+    if not _is_localhost_url(configured_uri):
+        return configured_uri
+
+    forwarded_host = (request.headers.get("x-forwarded-host") or request.url.netloc or "").split(",")[0].strip()
+    if forwarded_host and not _is_localhost_url(forwarded_host):
+        forwarded_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+        if ".onrender.com" in forwarded_host.lower():
+            forwarded_proto = "https"
+        return f"{forwarded_proto}://{forwarded_host}/api/drive/callback"
+
+    if explicit_redirect_uri and not MultiUserDriveService.is_production_env():
+        return explicit_redirect_uri.strip()
+
+    return configured_uri
+
+
+def _build_frontend_redirect(return_to: str, params: dict) -> str:
+    base = (settings.FRONTEND_URL or "http://localhost:3000").strip().rstrip("/")
+    safe_path = _sanitize_return_to(return_to)
+    return f"{base}{safe_path}?{urlencode(params)}"
 
 
 @router.get("/connect", response_model=DriveConnectResponse)
 def connect_drive(
     request: Request,
     redirect_uri: Optional[str] = Query(None),
+    return_to: Optional[str] = Query("/settings"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -40,7 +82,12 @@ def connect_drive(
     Initiates Google OAuth 2.0 flow for the currently authenticated user.
     Generates a secure, signed state parameter linked to current user.
     """
-    res = MultiUserDriveService.generate_connect_url(user=current_user, redirect_uri=redirect_uri)
+    resolved_redirect = _resolve_oauth_redirect_uri(request, redirect_uri)
+    res = MultiUserDriveService.generate_connect_url(
+        user=current_user,
+        redirect_uri=resolved_redirect,
+        return_to=_sanitize_return_to(return_to),
+    )
     return DriveConnectResponse(
         auth_url=res["auth_url"],
         state=res["state"],
@@ -53,22 +100,68 @@ def connect_drive(
 @router.get("/callback")
 def drive_oauth_callback(
     request: Request,
-    code: str = Query(...),
-    state: str = Query(...),
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+    error_description: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """
     Handles Google OAuth redirect callback:
+    - Gracefully handles Google authorization errors (user cancellation, access_denied).
     - Validates state to ensure user authenticity and prevent CSRF.
     - Exchanges authorization code for credentials.
     - Saves encrypted credentials against the application user.
-    - Redirects user back to frontend /drive management page.
+    - Redirects user back to frontend settings or designated return page.
     """
-    conn = MultiUserDriveService.handle_oauth_callback(db=db, code=code, state=state)
+    accept = request.headers.get("accept", "")
+    is_json_request = "application/json" in accept and "text/html" not in accept
+
+    if error:
+        return_to = "/settings"
+        if state:
+            try:
+                payload = MultiUserDriveService.verify_oauth_state(state)
+                return_to = _sanitize_return_to(payload.get("return_to"))
+            except Exception:
+                pass
+
+        if is_json_request:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "success": False,
+                    "connected": False,
+                    "error": error,
+                    "message": error_description or f"Google Drive connection was not granted: {error}",
+                },
+            )
+
+        redirect_url = _build_frontend_redirect(return_to, {"drive_error": error})
+        return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+
+    if not code or not state:
+        if is_json_request:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"success": False, "connected": False, "message": "Missing code or state parameter."},
+            )
+        redirect_url = _build_frontend_redirect("/settings", {"drive_error": "missing_code_or_state"})
+        return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+
+    try:
+        state_payload = MultiUserDriveService.verify_oauth_state(state)
+        return_to = _sanitize_return_to(state_payload.get("return_to"))
+        conn = MultiUserDriveService.handle_oauth_callback(db=db, code=code, state=state)
+    except Exception as e:
+        if is_json_request:
+            raise e
+        err_msg = getattr(e, "message", str(e))
+        redirect_url = _build_frontend_redirect("/settings", {"drive_error": err_msg})
+        return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
     # Return JSON for automated test suites or API consumers requesting JSON
-    accept = request.headers.get("accept", "")
-    if "application/json" in accept and "text/html" not in accept:
+    if is_json_request:
         return {
             "success": True,
             "connected": True,
@@ -77,8 +170,11 @@ def drive_oauth_callback(
             "message": "Google Drive connected successfully.",
         }
 
-    # Browser redirect to frontend Drive connection page
-    redirect_url = f"{settings.FRONTEND_URL}/drive?connected=true&email={conn.google_email}"
+    # Browser redirect to frontend Settings or requested return page
+    redirect_url = _build_frontend_redirect(
+        return_to,
+        {"drive_connected": "true", "email": conn.google_email or ""},
+    )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -91,7 +187,7 @@ def get_current_drive_connection(
     Retrieves the currently connected Google Drive account for the authenticated user.
     Never exposes encrypted or decrypted OAuth credentials.
     """
-    conn = MultiUserDriveService.get_user_connection(db, current_user)
+    conn = MultiUserDriveService.get_user_connection(db, current_user, include_expired=True)
     configured = MultiUserDriveService.is_oauth_configured()
 
     if not conn:
@@ -122,11 +218,19 @@ def get_current_drive_connection(
 
 @router.post("/reconnect", response_model=DriveConnectResponse)
 def reconnect_drive(
+    request: Request,
+    return_to: Optional[str] = Query("/settings"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Generates a fresh OAuth authorization URL to reconnect or replace Google account."""
-    res = MultiUserDriveService.generate_connect_url(user=current_user, force_prompt=True)
+    resolved_redirect = _resolve_oauth_redirect_uri(request)
+    res = MultiUserDriveService.generate_connect_url(
+        user=current_user,
+        redirect_uri=resolved_redirect,
+        force_prompt=True,
+        return_to=_sanitize_return_to(return_to),
+    )
     return DriveConnectResponse(
         auth_url=res["auth_url"],
         state=res["state"],
@@ -191,6 +295,8 @@ def get_folder_contents(
     folder_id: str,
     search: Optional[str] = Query(None),
     mime_type: Optional[str] = Query(None, alias="mime_filter"),
+    page_size: int = Query(50, ge=1, le=100),
+    page_token: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -201,6 +307,8 @@ def get_folder_contents(
         folder_id=folder_id,
         search=search,
         mime_filter=mime_type,
+        page_size=page_size,
+        page_token=page_token,
     )
     return DriveFilesListResponse(
         files=res.get("files", []),
@@ -215,6 +323,7 @@ def get_folder_contents(
 @router.post("/import", response_model=DriveImportResponse)
 def import_selected_files(
     payload: DriveImportRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
 ):
@@ -222,6 +331,7 @@ def import_selected_files(
     Adds selected Google Drive files to CWS Smart Archive:
     - Creates metadata index records pointing to Drive file IDs.
     - Prevents duplicate imports.
+    - Optionally queues Google Cloud Vision analysis for newly imported images.
     - Never copies, moves, renames, or deletes original files.
     """
     res = MultiUserDriveService.import_selected_files(
@@ -232,8 +342,63 @@ def import_selected_files(
         photographer=payload.photographer,
         location=payload.location,
         programme=payload.programme,
+        run_cloud_vision=payload.run_cloud_vision,
     )
+    if payload.run_cloud_vision and settings.CLOUD_VISION_ENABLED and res.get("imported_items"):
+        bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind())
+        for item in res["imported_items"]:
+            if item.get("media_type") == "image":
+                background_tasks.add_task(
+                    TaggingService.run_cloud_vision_background_task,
+                    media_id=item["id"],
+                    user_id=current_user.id,
+                    session_factory=bound_factory,
+                )
     return DriveImportResponse(**res)
+
+
+@router.post("/folders/{folder_id}/index", response_model=DrivePublicFolderIndexResponse)
+def index_user_drive_folder(
+    folder_id: str,
+    background_tasks: BackgroundTasks,
+    payload: Optional[DrivePublicFolderIndexRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
+):
+    """
+    Queues background indexing + optional Cloud Vision analysis for a folder
+    (or 'root') in the authenticated user's connected Google Drive.
+    """
+    req = payload or DrivePublicFolderIndexRequest()
+    job_info = MultiUserDriveService.start_user_folder_index_job(
+        db=db,
+        user=current_user,
+        folder_id=folder_id,
+    )
+    bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind())
+    background_tasks.add_task(
+        MultiUserDriveService.run_user_folder_index_background,
+        job_id=job_info["job_id"],
+        folder_id=job_info["folder_id"],
+        user_id=current_user.id,
+        share_to_cws=req.share_to_cws,
+        run_cloud_vision=req.run_cloud_vision,
+        photographer=req.photographer,
+        location=req.location,
+        programme=req.programme,
+        session_factory=bound_factory,
+    )
+    return DrivePublicFolderIndexResponse(**job_info)
+
+
+@router.get("/sync-jobs/{job_id}", response_model=DriveSyncJobStatusResponse)
+def get_drive_sync_job_status(
+    job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Retrieves SyncLog progress for a connected or public Google Drive indexing job."""
+    return MultiUserDriveService.get_sync_job_status(db=db, job_id=job_id)
 
 
 @router.get("/sync-history")

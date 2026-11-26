@@ -50,12 +50,38 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if not dt:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _sanitize_return_to(return_to: Optional[str]) -> str:
+    """Ensures post-OAuth return route is a safe relative application path."""
+    cleaned = (return_to or "").strip()
+    if (
+        cleaned
+        and cleaned.startswith("/")
+        and not cleaned.startswith("//")
+        and "://" not in cleaned
+        and "\\" not in cleaned
+    ):
+        return cleaned
+    return "/settings"
+
+
 class MultiUserDriveService:
     """
     Core service handling multi-user Google Drive connections,
     OAuth lifecycle, encrypted credentials management, folder browsing,
     and non-destructive metadata imports into the CWS Smart Archive.
     """
+
+    @staticmethod
+    def is_production_env() -> bool:
+        return (settings.APP_ENV or "").strip().lower() == "production"
 
     @staticmethod
     def is_oauth_configured() -> bool:
@@ -68,24 +94,29 @@ class MultiUserDriveService:
     def get_setup_guide() -> str:
         """Provides setup instructions when Google Cloud credentials are not configured."""
         return (
-            "To connect your organization's Google Drive via official Google OAuth:\n"
-            "1. Create a Google Cloud Project at https://console.cloud.google.com.\n"
-            "2. Enable Google Drive API v3 in API & Services > Enabled APIs.\n"
-            "3. Configure OAuth Consent Screen (Application name: CWS SMART ARCHIVE, Scopes: drive.readonly, userinfo.email).\n"
-            "4. Create OAuth 2.0 Web Client credentials and add Authorized redirect URI: "
-            f"`{settings.GOOGLE_DRIVE_REDIRECT_URI}`.\n"
-            "5. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to `backend/.env`.\n"
-            "Tip: You can use the Demo Multi-User Mode anytime to evaluate multi-user Drive connections without live GCP credentials."
+            "To connect Google Drive via official Google OAuth 2.0:\n"
+            "1. Open Google Cloud Console (https://console.cloud.google.com) and enable Google Drive API.\n"
+            "2. Configure OAuth Consent Screen (App name: CWS SMART ARCHIVE, scopes: drive.readonly, userinfo.email, userinfo.profile).\n"
+            "3. Create OAuth 2.0 Web Application credentials and set Authorized JavaScript origin to your Vercel frontend URL.\n"
+            f"4. Add Authorized redirect URI: `{settings.GOOGLE_DRIVE_REDIRECT_URI}` (or your Render `/api/drive/callback` URL).\n"
+            "5. Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_DRIVE_REDIRECT_URI, and ENCRYPTION_KEY in Render environment variables."
         )
 
     @classmethod
-    def create_oauth_state(cls, user: User) -> str:
+    def create_oauth_state(
+        cls,
+        user: User,
+        return_to: str = "/settings",
+        redirect_uri: Optional[str] = None,
+    ) -> str:
         """
         Generates a secure, signed state parameter embedding the user ID,
-        expiration timestamp, and cryptographic HMAC.
+        expiration timestamp, return route, redirect URI, and cryptographic HMAC.
         """
         payload = {
             "uid": user.id,
+            "return_to": _sanitize_return_to(return_to),
+            "redirect_uri": redirect_uri or settings.GOOGLE_DRIVE_REDIRECT_URI,
             "exp": int((utc_now() + timedelta(hours=1)).timestamp()),
             "nonce": os.urandom(8).hex(),
         }
@@ -98,8 +129,8 @@ class MultiUserDriveService:
         return f"{encoded}.{signature}"
 
     @classmethod
-    def verify_oauth_state(cls, state: str) -> str:
-        """Verifies state signature and expiration, returning authenticated user ID."""
+    def verify_oauth_state(cls, state: str) -> Dict[str, Any]:
+        """Verifies state signature and expiration, returning authenticated payload dict."""
         try:
             parts = state.split(".")
             if len(parts) != 2:
@@ -116,7 +147,7 @@ class MultiUserDriveService:
             payload = json.loads(base64.urlsafe_b64decode(encoded.encode("utf-8")).decode("utf-8"))
             if payload.get("exp", 0) < int(utc_now().timestamp()):
                 raise ValidationErrorException("OAuth state parameter has expired. Please restart connection.")
-            return payload["uid"]
+            return payload
         except CWSException:
             raise
         except Exception:
@@ -127,19 +158,21 @@ class MultiUserDriveService:
         cls,
         user: User,
         redirect_uri: Optional[str] = None,
+        return_to: str = "/settings",
         force_prompt: bool = True,
     ) -> Dict[str, Any]:
         """
         Builds Google's official sign-in and consent authorization URL.
-        If GCP credentials are not yet configured, returns a demo simulation URL.
+        In production, fails closed with 503 if GCP OAuth credentials are missing.
         """
-        state = cls.create_oauth_state(user)
-        target_redirect = redirect_uri or settings.GOOGLE_DRIVE_REDIRECT_URI
+        target_redirect = (redirect_uri or settings.GOOGLE_DRIVE_REDIRECT_URI).strip()
+        safe_return = _sanitize_return_to(return_to)
+        state = cls.create_oauth_state(user, return_to=safe_return, redirect_uri=target_redirect)
 
         configured = cls.is_oauth_configured()
         if configured:
             params = {
-                "client_id": settings.GOOGLE_CLIENT_ID,
+                "client_id": settings.GOOGLE_CLIENT_ID.strip(),
                 "redirect_uri": target_redirect,
                 "response_type": "code",
                 "scope": settings.GOOGLE_DRIVE_SCOPES,
@@ -157,21 +190,28 @@ class MultiUserDriveService:
                 "configured": True,
                 "message": "Redirect user to official Google sign-in and consent page.",
             }
-        else:
-            # Multi-User Simulation URL for immediate evaluation and testing
-            sim_params = {
-                "code": f"mock_oauth_code_{user.id}_{int(utc_now().timestamp())}",
-                "state": state,
-                "simulation": "true",
-            }
-            sim_url = f"{target_redirect}?{urlencode(sim_params)}"
-            return {
-                "auth_url": sim_url,
-                "state": state,
-                "configured": False,
-                "message": "Google Cloud credentials not yet set. Providing interactive demo connection simulation.",
-                "setup_guide": cls.get_setup_guide(),
-            }
+
+        if cls.is_production_env():
+            raise CWSException(
+                status_code=503,
+                message="Google Drive OAuth 2.0 credentials (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) are not configured on the backend.",
+                error_code="DRIVE_OAUTH_NOT_CONFIGURED",
+            )
+
+        # Development/test evaluation URL when local GCP credentials are unset
+        sim_params = {
+            "code": f"mock_oauth_code_{user.id}_{int(utc_now().timestamp())}",
+            "state": state,
+            "simulation": "true",
+        }
+        sim_url = f"{target_redirect}?{urlencode(sim_params)}"
+        return {
+            "auth_url": sim_url,
+            "state": state,
+            "configured": False,
+            "message": "Google Cloud credentials not yet set. Providing local development evaluation URL.",
+            "setup_guide": cls.get_setup_guide(),
+        }
 
     @classmethod
     def handle_oauth_callback(
@@ -187,16 +227,27 @@ class MultiUserDriveService:
         3. Encrypts tokens and persists connection in `drive_connections`.
         4. Supports replacing or updating previously connected account for the user.
         """
-        app_user_id = cls.verify_oauth_state(state)
+        state_payload = cls.verify_oauth_state(state)
+        app_user_id = state_payload["uid"]
+        target_redirect = (state_payload.get("redirect_uri") or settings.GOOGLE_DRIVE_REDIRECT_URI).strip()
         user = db.query(User).filter(User.id == app_user_id).first()
         if not user:
             raise NotFoundException(resource="User", identifier=app_user_id)
 
         now = utc_now()
-        is_simulation = code.startswith("mock_oauth_code") or not cls.is_oauth_configured()
+        if cls.is_production_env():
+            if not cls.is_oauth_configured():
+                raise CWSException(
+                    status_code=503,
+                    message="Google Drive OAuth 2.0 credentials are not configured on the backend.",
+                    error_code="DRIVE_OAUTH_NOT_CONFIGURED",
+                )
+            is_simulation = False
+        else:
+            is_simulation = code.startswith("mock_oauth_code") or not cls.is_oauth_configured()
 
         if is_simulation:
-            # Simulated multi-user connection response
+            # Simulated multi-user connection response for dev/test only
             email_map = {
                 "usr-admin": "krithi.karanth@cwsindia.org",
                 "usr-reviewer": "v.menon@cwsindia.org",
@@ -208,24 +259,25 @@ class MultiUserDriveService:
                 "test-usr-viewer": "outreach.staff@cwsindia.org",
             }
             if user.id in email_map:
-                sim_email = email_map[user.id]
+                google_email = email_map[user.id]
             elif user.email:
-                sim_email = user.email
+                google_email = user.email
             else:
-                sim_email = f"{user.id}@gmail.com"
+                google_email = f"{user.id}@gmail.com"
             google_user_id = f"g-usr-{user.id}"
             profile_pic = user.profile_image or f"https://api.dicebear.com/7.x/initials/svg?seed={user.full_name}"
             enc_access = encrypt_token(f"mock-access-token-{user.id}")
             enc_refresh = encrypt_token(f"mock-refresh-token-{user.id}")
             token_expiry = now + timedelta(hours=24)
+            granted_scope = settings.GOOGLE_DRIVE_SCOPES
         else:
             # Live Google OAuth 2.0 token exchange
             token_endpoint = "https://oauth2.googleapis.com/token"
             data = {
                 "code": code,
-                "client_id": settings.GOOGLE_CLIENT_ID,
-                "client_secret": settings.GOOGLE_CLIENT_SECRET,
-                "redirect_uri": settings.GOOGLE_DRIVE_REDIRECT_URI,
+                "client_id": settings.GOOGLE_CLIENT_ID.strip(),
+                "client_secret": settings.GOOGLE_CLIENT_SECRET.strip(),
+                "redirect_uri": target_redirect,
                 "grant_type": "authorization_code",
             }
             with httpx.Client(timeout=15.0) as client:
@@ -236,7 +288,10 @@ class MultiUserDriveService:
 
                 access_token = token_data.get("access_token")
                 refresh_token = token_data.get("refresh_token")
-                expires_in = token_data.get("expires_in", 3600)
+                expires_in = int(token_data.get("expires_in", 3600))
+                granted_scope = token_data.get("scope") or settings.GOOGLE_DRIVE_SCOPES
+                if not access_token:
+                    raise ValidationErrorException("Google did not return an access token.")
                 token_expiry = now + timedelta(seconds=expires_in)
 
                 # Fetch user profile from Google UserInfo endpoint
@@ -244,15 +299,16 @@ class MultiUserDriveService:
                     "https://www.googleapis.com/oauth2/v2/userinfo",
                     headers={"Authorization": f"Bearer {access_token}"},
                 )
-                if userinfo_res.status_code == 200:
-                    g_info = userinfo_res.json()
-                    google_user_id = g_info.get("id")
-                    sim_email = g_info.get("email")
-                    profile_pic = g_info.get("picture")
-                else:
-                    google_user_id = f"g-usr-{user.id}"
-                    sim_email = user.email
-                    profile_pic = None
+                if userinfo_res.status_code != 200:
+                    raise ValidationErrorException(
+                        "Failed to verify connected Google account profile via UserInfo API."
+                    )
+                g_info = userinfo_res.json()
+                google_user_id = g_info.get("id")
+                google_email = g_info.get("email")
+                profile_pic = g_info.get("picture")
+                if not google_email:
+                    raise ValidationErrorException("Google did not return an email address for this connection.")
 
                 enc_access = encrypt_token(access_token)
                 enc_refresh = encrypt_token(refresh_token) if refresh_token else None
@@ -263,27 +319,28 @@ class MultiUserDriveService:
             conn = DriveConnection(
                 app_user_id=user.id,
                 google_user_id=google_user_id,
-                google_email=sim_email,
+                google_email=google_email,
                 profile_picture=profile_pic,
                 encrypted_access_token=enc_access,
                 encrypted_refresh_token=enc_refresh,
                 token_expiry=token_expiry,
                 connection_status="active",
                 is_cws_shared=(user.role == "admin"),
-                scope=settings.GOOGLE_DRIVE_SCOPES,
+                scope=granted_scope,
                 connected_at=now,
                 last_synced_at=now,
             )
             db.add(conn)
         else:
             conn.google_user_id = google_user_id
-            conn.google_email = sim_email
+            conn.google_email = google_email
             conn.profile_picture = profile_pic
             conn.encrypted_access_token = enc_access
             if enc_refresh:
                 conn.encrypted_refresh_token = enc_refresh
             conn.token_expiry = token_expiry
             conn.connection_status = "active"
+            conn.scope = granted_scope
             conn.connected_at = now
             conn.last_synced_at = now
 
@@ -299,8 +356,8 @@ class MultiUserDriveService:
             action_label="Connected Google Drive Account",
             entity_type="drive_connection",
             entity_id=conn.id,
-            entity_title=f"Google Account ({sim_email})",
-            details=f"User {user.full_name} successfully authenticated and linked Google Drive ({sim_email}).",
+            entity_title=f"Google Account ({google_email})",
+            details=f"User {user.full_name} successfully authenticated and linked Google Drive ({google_email}).",
         )
         db.add(act)
         db.commit()
@@ -308,13 +365,19 @@ class MultiUserDriveService:
         return conn
 
     @classmethod
-    def get_user_connection(cls, db: Session, user: User) -> Optional[DriveConnection]:
-        """Retrieves the active Google Drive connection owned by the given user."""
+    def get_user_connection(
+        cls,
+        db: Session,
+        user: User,
+        include_expired: bool = False,
+    ) -> Optional[DriveConnection]:
+        """Retrieves the Google Drive connection owned by the given user."""
+        statuses = ["active", "expired"] if include_expired else ["active"]
         return (
             db.query(DriveConnection)
             .filter(
                 DriveConnection.app_user_id == user.id,
-                DriveConnection.connection_status == "active",
+                DriveConnection.connection_status.in_(statuses),
             )
             .first()
         )
@@ -323,21 +386,25 @@ class MultiUserDriveService:
     def disconnect_connection(cls, db: Session, user: User) -> bool:
         """
         Disconnects the user's Google account.
+        Revokes token with Google if real tokens exist.
         Does NOT copy, move, rename or delete original files in Google Drive,
         nor does it delete already indexed archive records.
         """
-        conn = cls.get_user_connection(db, user)
+        conn = cls.get_user_connection(db, user, include_expired=True)
         if not conn:
             return False
 
-        # Attempt to revoke token with Google if real token exists
-        raw_token = decrypt_token(conn.encrypted_access_token)
-        if raw_token and not raw_token.startswith("mock-"):
+        # Attempt to revoke token with Google if real token exists (refresh token preferred for revocation)
+        raw_refresh = decrypt_token(conn.encrypted_refresh_token) if conn.encrypted_refresh_token else None
+        raw_access = decrypt_token(conn.encrypted_access_token) if conn.encrypted_access_token else None
+        token_to_revoke = raw_refresh or raw_access
+
+        if token_to_revoke and not token_to_revoke.startswith("mock-"):
             try:
                 with httpx.Client(timeout=5.0) as client:
                     client.post(
                         "https://oauth2.googleapis.com/revoke",
-                        params={"token": raw_token},
+                        params={"token": token_to_revoke},
                         headers={"Content-Type": "application/x-www-form-urlencoded"},
                     )
             except Exception:
@@ -346,6 +413,7 @@ class MultiUserDriveService:
         conn.connection_status = "disconnected"
         conn.encrypted_access_token = None
         conn.encrypted_refresh_token = None
+        conn.token_expiry = None
         db.commit()
 
         # Log activity
@@ -366,12 +434,106 @@ class MultiUserDriveService:
         return True
 
     @classmethod
-    def get_adapter_for_user(cls, conn: DriveConnection) -> Any:
+    def refresh_connection_tokens(cls, db: Session, conn: DriveConnection) -> Optional[str]:
+        """
+        Refreshes expired or expiring Google OAuth access tokens for the connection.
+        If refresh succeeds, encrypts and persists the new tokens in Neon / SQLite.
+        If Google reports invalid_grant (revoked or expired refresh token),
+        updates connection_status to 'expired'.
+        """
+        if not conn or conn.connection_status != "active":
+            return None
+
+        now = utc_now()
+        expiry_utc = _as_utc(conn.token_expiry)
+        # If token is valid for more than 5 minutes, return decrypted access token directly
+        if expiry_utc and expiry_utc > now + timedelta(minutes=5):
+            return decrypt_token(conn.encrypted_access_token)
+
+        raw_refresh = decrypt_token(conn.encrypted_refresh_token) if conn.encrypted_refresh_token else None
+        if not raw_refresh:
+            if expiry_utc and expiry_utc <= now:
+                conn.connection_status = "expired"
+                db.commit()
+                raise CWSException(
+                    status_code=401,
+                    message="Google Drive authorization expired. Please reconnect your account.",
+                    error_code="DRIVE_TOKEN_EXPIRED",
+                )
+            return decrypt_token(conn.encrypted_access_token)
+
+        # Handle simulation refresh in non-production dev/test mode only
+        if raw_refresh.startswith("mock-") or (not cls.is_oauth_configured() and not cls.is_production_env()):
+            conn.token_expiry = now + timedelta(hours=24)
+            conn.last_synced_at = now
+            db.commit()
+            return decrypt_token(conn.encrypted_access_token)
+
+        if not cls.is_oauth_configured():
+            raise CWSException(
+                status_code=503,
+                message="Google Drive OAuth 2.0 credentials are not configured on the backend.",
+                error_code="DRIVE_OAUTH_NOT_CONFIGURED",
+            )
+
+        # Real Google OAuth token refresh
+        token_endpoint = "https://oauth2.googleapis.com/token"
+        refresh_data = {
+            "client_id": settings.GOOGLE_CLIENT_ID.strip(),
+            "client_secret": settings.GOOGLE_CLIENT_SECRET.strip(),
+            "refresh_token": raw_refresh,
+            "grant_type": "refresh_token",
+        }
+
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                res = client.post(token_endpoint, data=refresh_data)
+                if res.status_code == 200:
+                    token_info = res.json()
+                    new_access = token_info.get("access_token")
+                    new_refresh = token_info.get("refresh_token")
+                    expires_in = int(token_info.get("expires_in", 3600))
+                    if not new_access:
+                        raise CWSException(
+                            status_code=401,
+                            message="Google token refresh returned an empty access token.",
+                            error_code="DRIVE_TOKEN_EXPIRED",
+                        )
+
+                    conn.encrypted_access_token = encrypt_token(new_access)
+                    if new_refresh:
+                        conn.encrypted_refresh_token = encrypt_token(new_refresh)
+                    conn.token_expiry = now + timedelta(seconds=expires_in)
+                    conn.connection_status = "active"
+                    conn.last_synced_at = now
+                    db.commit()
+                    db.refresh(conn)
+                    return new_access
+                elif res.status_code in (400, 401) and "invalid_grant" in res.text:
+                    conn.connection_status = "expired"
+                    db.commit()
+                    raise CWSException(
+                        status_code=401,
+                        message="Google Drive authorization has expired or was revoked. Please reconnect your account.",
+                        error_code="DRIVE_TOKEN_EXPIRED",
+                    )
+                else:
+                    raise ValidationErrorException(f"Failed to refresh Google Drive token: {res.text}")
+        except CWSException:
+            raise
+        except Exception as e:
+            raise ValidationErrorException(f"Network error refreshing Google Drive token: {e}")
+
+    @classmethod
+    def get_adapter_for_user(cls, conn: DriveConnection, db: Optional[Session] = None) -> Any:
         """
         Instantiates appropriate Google Drive adapter for this connection.
-        If real OAuth tokens and GCP config are present, uses RealGoogleDriveAdapter.
-        Otherwise uses user-persona MockDriveAdapter.
+        Refreshes expired tokens against Neon/SQLite before initializing RealGoogleDriveAdapter.
+        In production, never falls back to MockDriveAdapter.
         """
+        if db and conn.connection_status == "active":
+            cls.refresh_connection_tokens(db, conn)
+
         raw_access = decrypt_token(conn.encrypted_access_token)
         raw_refresh = decrypt_token(conn.encrypted_refresh_token)
 
@@ -383,8 +545,27 @@ class MultiUserDriveService:
             )
             if real_adapter.is_connected():
                 return real_adapter
+            if cls.is_production_env():
+                raise CWSException(
+                    status_code=503,
+                    message="Failed to initialize Google Drive OAuth client.",
+                    error_code="DRIVE_NOT_CONFIGURED",
+                )
 
-        # Use mock adapter isolated to this user's identity/email
+        if cls.is_production_env():
+            if not cls.is_oauth_configured():
+                raise CWSException(
+                    status_code=503,
+                    message="Google Drive OAuth 2.0 credentials are not configured on the backend.",
+                    error_code="DRIVE_OAUTH_NOT_CONFIGURED",
+                )
+            raise CWSException(
+                status_code=401,
+                message="Google Drive connection credentials are invalid or expired. Please reconnect your account.",
+                error_code="DRIVE_TOKEN_EXPIRED",
+            )
+
+        # Use mock adapter only in non-production dev/test mode
         return MockDriveAdapter(user_identifier=f"{conn.app_user_id}_{conn.google_email}")
 
     @classmethod
@@ -406,7 +587,7 @@ class MultiUserDriveService:
                 identifier=f"Please connect your Google Drive account first for user {user.full_name}.",
             )
 
-        adapter = cls.get_adapter_for_user(conn)
+        adapter = cls.get_adapter_for_user(conn, db=db)
         res = adapter.list_files(
             folder_id=folder_id,
             search=search,
@@ -445,13 +626,30 @@ class MultiUserDriveService:
         photographer: Optional[str] = None,
         location: Optional[str] = None,
         programme: Optional[str] = None,
+        run_cloud_vision: bool = False,
     ) -> Dict[str, Any]:
         """
-        Imports selected Google Drive files into the CWS Smart Archive:
-        - Creates non-destructive metadata records referencing the user's connection.
-        - Prevents duplicate imports.
-        - Leaves original Google Drive files completely unmodified.
+        Imports selected files from the user's connected Google Drive into CWS Smart Archive:
+        - Validates file IDs, batch limits, MIME types, sizes, and duplicate Drive file IDs.
+        - Links records cleanly to user's DriveConnection and optionally schedules Cloud Vision AI.
+        - Never modifies, renames, moves, or deletes original Google Drive files.
         """
+        if not file_ids:
+            raise ValidationErrorException("At least one Google Drive file ID must be selected.")
+
+        unique_ids: List[str] = []
+        seen = set()
+        for raw_id in file_ids:
+            clean_id = validate_drive_resource_id(raw_id, "file")
+            if clean_id not in seen:
+                seen.add(clean_id)
+                unique_ids.append(clean_id)
+
+        if len(unique_ids) > MAX_IMPORT_BATCH_SIZE:
+            raise ValidationErrorException(
+                f"Cannot import more than {MAX_IMPORT_BATCH_SIZE} files in a single request."
+            )
+
         conn = cls.get_user_connection(db, user)
         if not conn:
             raise NotFoundException(
@@ -459,30 +657,36 @@ class MultiUserDriveService:
                 identifier="No active Google Drive connection found. Please connect your Drive account.",
             )
 
-        adapter = cls.get_adapter_for_user(conn)
+        adapter = cls.get_adapter_for_user(conn, db=db)
+        is_live_adapter = isinstance(adapter, RealGoogleDriveAdapter)
         now = utc_now()
 
-        # Find existing files to prevent duplicate imports
-        existing_imported = set(
+        # Check all existing drive_file_ids to satisfy global unique constraint & skip duplicates
+        existing_imported = {
             r[0]
             for r in db.query(Media.drive_file_id)
-            .filter(
-                Media.drive_file_id.in_(file_ids),
-                (Media.owner_user_id == user.id) | (Media.is_shared == True),
-            )
+            .filter(Media.drive_file_id.in_(unique_ids))
             .all()
-        )
+        }
 
-        imported_items = []
-        skipped_items = []
+        imported_items: List[Dict[str, Any]] = []
+        skipped_items: List[Dict[str, Any]] = []
 
-        for fid in file_ids:
+        import uuid
+
+        for fid in unique_ids:
             if fid in existing_imported:
                 skipped_items.append({"file_id": fid, "reason": "Already imported into archive"})
                 continue
 
-            # Fetch metadata from connected Drive
-            f_meta = adapter.get_file_metadata(fid)
+            try:
+                f_meta = adapter.get_file_metadata(fid, raise_on_error=True) if is_live_adapter else adapter.get_file_metadata(fid)
+            except CWSException as exc:
+                if exc.error_code in ("DRIVE_TOKEN_EXPIRED", "DRIVE_QUOTA_EXCEEDED", "DRIVE_NOT_CONFIGURED"):
+                    raise
+                skipped_items.append({"file_id": fid, "reason": exc.message})
+                continue
+
             if not f_meta:
                 skipped_items.append({"file_id": fid, "reason": "File not found or access denied in Google Drive"})
                 continue
@@ -491,19 +695,39 @@ class MultiUserDriveService:
                 skipped_items.append({"file_id": fid, "reason": "Folder cannot be imported directly as media"})
                 continue
 
-            mime = f_meta.get("mimeType", "")
-            media_type = "video" if "video" in mime.lower() else "image"
+            mime = (f_meta.get("mimeType") or "").lower()
+            is_video = mime.startswith("video/")
+            is_image = mime in SUPPORTED_IMAGE_MIME_TYPES
+            if not is_image and not is_video:
+                skipped_items.append(
+                    {"file_id": fid, "reason": f"Unsupported media MIME type '{mime or 'unknown'}'"}
+                )
+                continue
 
-            # Derive species or subject tags from filename
-            fname = f_meta.get("name", "")
+            size_bytes = f_meta.get("size")
+            if is_live_adapter and size_bytes is not None:
+                if size_bytes <= 0:
+                    skipped_items.append({"file_id": fid, "reason": "File is empty (0 bytes)"})
+                    continue
+                if size_bytes > MAX_IMPORT_FILE_SIZE_BYTES:
+                    skipped_items.append(
+                        {"file_id": fid, "reason": f"File exceeds maximum allowed size ({MAX_IMPORT_FILE_SIZE_BYTES} bytes)"}
+                    )
+                    continue
+
+            media_type = "video" if is_video else "image"
+            fname = f_meta.get("name") or f"DRIVE_FILE_{fid}"
+            should_analyze = bool(run_cloud_vision and settings.CLOUD_VISION_ENABLED and not is_video)
+
             species_common = None
-            for s in ["tiger", "elephant", "leopard", "dhole", "gaur", "hornbill", "sloth bear", "cobra", "sambar", "macaque"]:
-                if s in fname.lower():
-                    species_common = s.title()
-                    break
+            if not is_live_adapter:
+                for s in ["tiger", "elephant", "leopard", "dhole", "gaur", "hornbill", "sloth bear", "cobra", "sambar", "macaque"]:
+                    if s in fname.lower():
+                        species_common = s.title()
+                        break
 
-            import uuid
             new_id = str(uuid.uuid4())
+            thumb = f_meta.get("thumbnailLink") or ""
             new_media = Media(
                 id=new_id,
                 drive_file_id=fid,
@@ -513,26 +737,33 @@ class MultiUserDriveService:
                 file_name=fname,
                 mime_type=mime,
                 media_type=media_type,
-                drive_url=f_meta.get("webViewLink", f"https://drive.google.com/file/d/{fid}/view"),
-                thumbnail_url=f_meta.get("thumbnailLink") or "https://images.unsplash.com/photo-1557050543-4d5f4e07ef46?auto=format&fit=crop&w=800&q=80",
+                drive_url=f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view",
+                thumbnail_url=thumb,
                 preview_url=f_meta.get("thumbnailLink"),
-                file_size_bytes=f_meta.get("size"),
-                description=f"Imported from user Google Drive ({conn.google_email}): {fname}",
+                file_size_bytes=size_bytes,
+                description=None if is_live_adapter else f"Imported from user Google Drive ({conn.google_email}): {fname}",
                 species_common=species_common,
-                location=location or "Western Ghats, India",
-                photographer=photographer or user.full_name,
-                programme=programme or ("Wild Seve" if "wild_seve" in fname.lower() else "Species Monitoring"),
-                keywords=[k.strip() for k in [species_common, location, programme] if k],
-                usage_rights_status="known",
+                location=location.strip() if location and location.strip() else (None if is_live_adapter else "Western Ghats, India"),
+                photographer=photographer.strip() if photographer and photographer.strip() else user.full_name,
+                programme=programme.strip() if programme and programme.strip() else (None if is_live_adapter else "Species Monitoring"),
+                keywords=[k.strip() for k in [species_common, location, programme] if k and k.strip()],
+                usage_rights_status="unknown" if is_live_adapter else "known",
                 review_status="pending",
+                ai_analysis_status="processing" if should_analyze else "not_analyzed",
+                source_created_at=_parse_iso_datetime(f_meta.get("createdTime")),
+                source_modified_at=_parse_iso_datetime(f_meta.get("modifiedTime")),
                 last_synced_at=now,
             )
             db.add(new_media)
+            existing_imported.add(fid)
             imported_items.append({
                 "id": new_id,
                 "drive_file_id": fid,
                 "file_name": fname,
+                "mime_type": mime,
                 "media_type": media_type,
+                "file_size_bytes": size_bytes,
+                "ai_analysis_status": "processing" if should_analyze else "not_analyzed",
                 "is_shared": share_to_cws,
             })
 
@@ -553,7 +784,7 @@ class MultiUserDriveService:
                 entity_type="media",
                 entity_id=conn.id,
                 entity_title=f"{len(imported_items)} files from Drive ({conn.google_email})",
-                details=f"Indexed {len(imported_items)} files into CWS Smart Archive. Original Google Drive files were not modified.",
+                details=f"Indexed {len(imported_items)} files into CWS Smart Archive ({len(skipped_items)} skipped). Original Google Drive files were not modified.",
             )
             db.add(act)
             db.commit()
@@ -561,7 +792,7 @@ class MultiUserDriveService:
         return {
             "imported_count": len(imported_items),
             "skipped_count": len(skipped_items),
-            "total_selected": len(file_ids),
+            "total_selected": len(unique_ids),
             "imported_items": imported_items,
             "skipped_items": skipped_items,
             "message": f"Successfully imported {len(imported_items)} files to CWS Smart Archive. ({len(skipped_items)} duplicates skipped).",
@@ -624,14 +855,15 @@ class MultiUserDriveService:
         """
         api_key_ready = cls.is_api_key_configured()
         oauth_ready = cls.is_oauth_configured()
-        conn = cls.get_user_connection(db, user)
+        conn = cls.get_user_connection(db, user, include_expired=True)
+        is_active = bool(conn and conn.connection_status == "active")
 
         return {
             "api_key_configured": api_key_ready,
             "oauth_configured": oauth_ready,
             "public_drive_access_available": api_key_ready,
-            "private_drive_access_available": bool(oauth_ready and conn and conn.connection_status == "active"),
-            "user_connected": bool(conn and conn.connection_status == "active"),
+            "private_drive_access_available": bool(oauth_ready and is_active),
+            "user_connected": is_active,
             "connection_status": conn.connection_status if conn else "disconnected",
             "google_email": conn.google_email if conn else None,
             "supported_image_mime_types": list(SUPPORTED_IMAGE_MIME_TYPES),
@@ -639,7 +871,7 @@ class MultiUserDriveService:
             "oauth_notice": (
                 None
                 if oauth_ready
-                else "Individual Google OAuth 2.0 is not configured yet. Private user Drives cannot be accessed with an API key."
+                else "Google OAuth 2.0 client credentials (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) are not configured on the backend."
             ),
             "success": True,
         }
@@ -891,11 +1123,63 @@ class MultiUserDriveService:
         }
 
     @classmethod
-    def run_public_folder_index_background(
+    def start_user_folder_index_job(
+        cls,
+        db: Session,
+        user: User,
+        folder_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Validates user's active Google Drive OAuth connection & folder access and queues a SyncLog job.
+        """
+        conn = cls.get_user_connection(db, user)
+        if not conn:
+            raise NotFoundException(
+                resource="Google Drive Connection",
+                identifier="No active Google Drive connection found. Please connect your Drive account first.",
+            )
+
+        target_folder_id = "root" if not folder_id or folder_id == "root" else validate_drive_resource_id(folder_id, "folder")
+        adapter = cls.get_adapter_for_user(conn, db=db)
+
+        folder_name = "My Google Drive"
+        if target_folder_id != "root":
+            if isinstance(adapter, RealGoogleDriveAdapter):
+                folder_meta = adapter.get_folder_metadata(target_folder_id)
+                folder_name = folder_meta.get("name") or target_folder_id
+            else:
+                res = adapter.list_files(folder_id=target_folder_id, user_id=user.id, page_size=1)
+                folder_name = (res.get("current_folder") or {}).get("name") or target_folder_id
+
+        now = utc_now()
+        sync_log = SyncLog(
+            sync_type="user_oauth_folder",
+            status="syncing",
+            started_at=now,
+            triggered_by=user.full_name,
+        )
+        db.add(sync_log)
+        db.commit()
+        db.refresh(sync_log)
+
+        return {
+            "job_id": sync_log.id,
+            "folder_id": target_folder_id,
+            "folder_name": folder_name,
+            "status": sync_log.status,
+            "execution_mode": "in_process_background_task",
+            "durable": False,
+            "message": f"Queued background indexing for your Google Drive folder '{folder_name}'.",
+            "success": True,
+        }
+
+    @classmethod
+    def _execute_folder_index_background(
         cls,
         job_id: str,
         folder_id: str,
         user_id: str,
+        mode: str,
         share_to_cws: bool = True,
         run_cloud_vision: bool = True,
         photographer: Optional[str] = None,
@@ -904,8 +1188,8 @@ class MultiUserDriveService:
         session_factory: Callable[[], Session] = SessionLocal,
     ) -> None:
         """
-        In-process background worker for public Google Drive folder indexing + Cloud Vision analysis.
-        Limitation: Runs in FastAPI BackgroundTasks; interrupted if the web server process restarts.
+        Shared background worker for Google Drive folder indexing + Cloud Vision analysis
+        supporting both public API-key folders and authenticated user OAuth folders.
         """
         from app.services.ai.tagging_service import TaggingService
 
@@ -916,7 +1200,21 @@ class MultiUserDriveService:
             if not sync_log or not user:
                 return
 
-            adapter = cls.get_api_key_adapter()
+            drive_connection_id: Optional[str] = None
+            google_email_label: Optional[str] = None
+            if mode == "oauth":
+                conn = cls.get_user_connection(db, user)
+                if not conn:
+                    raise NotFoundException(
+                        resource="Google Drive Connection",
+                        identifier="Active Google Drive connection is required for background indexing.",
+                    )
+                adapter = cls.get_adapter_for_user(conn, db=db)
+                drive_connection_id = conn.id
+                google_email_label = conn.google_email
+            else:
+                adapter = cls.get_api_key_adapter()
+
             now = utc_now()
             files_scanned = 0
             files_added = 0
@@ -929,12 +1227,16 @@ class MultiUserDriveService:
             max_pages = 10
 
             for _ in range(max_pages):
-                res = adapter.list_files(
-                    folder_id=folder_id,
-                    mime_filter="image_only",
-                    page_size=50,
-                    page_token=page_token,
-                )
+                list_kwargs: Dict[str, Any] = {
+                    "folder_id": folder_id,
+                    "mime_filter": "image_only" if mode == "public" else "image",
+                    "page_size": 50,
+                    "page_token": page_token,
+                }
+                if mode == "oauth":
+                    list_kwargs["user_id"] = user.id
+
+                res = adapter.list_files(**list_kwargs)
                 batch = res.get("files", [])
                 files_scanned += len(batch)
 
@@ -975,7 +1277,7 @@ class MultiUserDriveService:
                             id=new_id,
                             drive_file_id=fid,
                             owner_user_id=user.id,
-                            drive_connection_id=None,
+                            drive_connection_id=drive_connection_id,
                             is_shared=share_to_cws,
                             file_name=f_meta.get("name") or f"DRIVE_FILE_{fid}",
                             mime_type=mime,
@@ -987,7 +1289,11 @@ class MultiUserDriveService:
                             description=None,
                             species_common=None,
                             location=location.strip() if location and location.strip() else None,
-                            photographer=photographer.strip() if photographer and photographer.strip() else None,
+                            photographer=(
+                                photographer.strip()
+                                if photographer and photographer.strip()
+                                else (user.full_name if mode == "oauth" else None)
+                            ),
                             programme=programme.strip() if programme and programme.strip() else None,
                             keywords=[],
                             usage_rights_status="unknown",
@@ -1014,7 +1320,7 @@ class MultiUserDriveService:
                         m_row = db.query(Media).filter(Media.id == mid).first()
                         if m_row and m_row.ai_analysis_status == "processing":
                             m_row.ai_analysis_status = "not_analyzed"
-                            m_row.ai_error_message = "Deferred: monthly Cloud Vision limit (900 units) reached."
+                            m_row.ai_error_message = "Deferred: monthly Cloud Vision limit reached."
                             db.commit()
                         continue
                     try:
@@ -1043,11 +1349,19 @@ class MultiUserDriveService:
                     user_name=user.full_name,
                     user_role=user.role.capitalize(),
                     action="drive_folder_indexed",
-                    action_label="Indexed Public Google Drive Folder",
+                    action_label=(
+                        "Indexed Connected Google Drive Folder"
+                        if mode == "oauth"
+                        else "Indexed Public Google Drive Folder"
+                    ),
                     entity_type="drive",
                     entity_id=sync_log.id,
-                    entity_title=f"Public Drive Folder ({folder_id})",
-                    details=f"Scanned {files_scanned} image(s), added {files_added}, skipped {files_skipped}.",
+                    entity_title=(
+                        f"Google Drive ({google_email_label}) Folder ({folder_id})"
+                        if mode == "oauth"
+                        else f"Public Drive Folder ({folder_id})"
+                    ),
+                    details=f"Scanned {files_scanned} item(s), added {files_added}, skipped {files_skipped}. Original Drive files were untouched.",
                 )
             )
             db.commit()
@@ -1062,6 +1376,60 @@ class MultiUserDriveService:
                 db.commit()
         finally:
             db.close()
+
+    @classmethod
+    def run_public_folder_index_background(
+        cls,
+        job_id: str,
+        folder_id: str,
+        user_id: str,
+        share_to_cws: bool = True,
+        run_cloud_vision: bool = True,
+        photographer: Optional[str] = None,
+        location: Optional[str] = None,
+        programme: Optional[str] = None,
+        session_factory: Callable[[], Session] = SessionLocal,
+    ) -> None:
+        """In-process background worker for public Google Drive folder indexing."""
+        cls._execute_folder_index_background(
+            job_id=job_id,
+            folder_id=folder_id,
+            user_id=user_id,
+            mode="public",
+            share_to_cws=share_to_cws,
+            run_cloud_vision=run_cloud_vision,
+            photographer=photographer,
+            location=location,
+            programme=programme,
+            session_factory=session_factory,
+        )
+
+    @classmethod
+    def run_user_folder_index_background(
+        cls,
+        job_id: str,
+        folder_id: str,
+        user_id: str,
+        share_to_cws: bool = True,
+        run_cloud_vision: bool = True,
+        photographer: Optional[str] = None,
+        location: Optional[str] = None,
+        programme: Optional[str] = None,
+        session_factory: Callable[[], Session] = SessionLocal,
+    ) -> None:
+        """In-process background worker for user OAuth Google Drive folder indexing."""
+        cls._execute_folder_index_background(
+            job_id=job_id,
+            folder_id=folder_id,
+            user_id=user_id,
+            mode="oauth",
+            share_to_cws=share_to_cws,
+            run_cloud_vision=run_cloud_vision,
+            photographer=photographer,
+            location=location,
+            programme=programme,
+            session_factory=session_factory,
+        )
 
     @classmethod
     def get_sync_job_status(cls, db: Session, job_id: str) -> Dict[str, Any]:

@@ -1,5 +1,5 @@
 import React from 'react'
-import { NavLink } from 'react-router-dom'
+import { NavLink, Link } from 'react-router-dom'
 import {
   LayoutDashboard,
   Image as ImageIcon,
@@ -193,6 +193,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="text-[11px] text-slate-400">Open Profile to sign in</div>
             </div>
           )}
+
+          <div className="pt-2 border-t border-slate-200/60 mt-3 text-center">
+            <Link
+              to="/privacy-policy"
+              onClick={onCloseMobile}
+              className="text-[11px] text-slate-400 hover:text-slate-600 transition-colors"
+            >
+              Privacy Policy
+            </Link>
+          </div>
         </div>
       </aside>
     </>

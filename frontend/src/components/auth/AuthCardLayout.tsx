@@ -1,4 +1,5 @@
 import React from 'react'
+import { Link } from 'react-router-dom'
 
 interface AuthCardLayoutProps {
   title: string
@@ -36,9 +37,13 @@ export const AuthCardLayout: React.FC<AuthCardLayoutProps> = ({
           {children}
         </div>
 
-        <p className="text-center text-[11px] text-slate-400">
-          CWS SMART ARCHIVE · Centre for Wildlife Studies
-        </p>
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 text-[11px] text-slate-400">
+          <span>CWS SMART ARCHIVE · Centre for Wildlife Studies</span>
+          <span className="hidden sm:inline">·</span>
+          <Link to="/privacy-policy" className="hover:text-slate-600 underline transition-colors">
+            Privacy Policy
+          </Link>
+        </div>
       </div>
     </div>
   )

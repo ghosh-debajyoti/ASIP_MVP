@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { authService, UserCreatePayload } from '../services/auth.service'
 import { driveService } from '../services/drive.service'
 import { useAuth } from '../context/AuthContext'
@@ -32,7 +32,10 @@ import {
   Image as ImageIcon,
   Download,
   ExternalLink,
+  LogOut,
+  Shield,
 } from 'lucide-react'
+import { PersonalDriveBrowser } from '../components/drive/PersonalDriveBrowser'
 
 export const Settings: React.FC = () => {
   const { user, permissions, isAuthenticated } = useAuth()
@@ -69,6 +72,25 @@ export const Settings: React.FC = () => {
   const [importingDrive, setImportingDrive] = useState(false)
   const [runCloudVisionOnImport, setRunCloudVisionOnImport] = useState(true)
 
+  // URL search params handling for OAuth callback redirects
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  // Google Drive OAuth 2.0 User Connection Query
+  const {
+    data: driveConnection,
+    isLoading: driveConnLoading,
+    refetch: refetchDriveConn,
+  } = useQuery({
+    queryKey: ['driveConnection'],
+    queryFn: () => driveService.getConnection(),
+    enabled: Boolean(isAuthenticated),
+  })
+
+  // Personal Google Drive Browser toggle & OAuth actions state
+  const [showPersonalDrive, setShowPersonalDrive] = useState(false)
+  const [connectingDrive, setConnectingDrive] = useState(false)
+  const [disconnectingDrive, setDisconnectingDrive] = useState(false)
+
   const {
     data: driveStatus,
     isLoading: driveStatusLoading,
@@ -78,6 +100,37 @@ export const Settings: React.FC = () => {
     queryFn: () => driveService.getIntegrationStatus(),
     enabled: Boolean(isAuthenticated),
   })
+
+  // Handle URL return query params from Google OAuth redirect
+  useEffect(() => {
+    const connected = searchParams.get('drive_connected')
+    const emailParam = searchParams.get('email')
+    const errorParam = searchParams.get('drive_error')
+
+    if (connected === 'true') {
+      showToast({
+        type: 'success',
+        title: 'Google Drive Connected',
+        message: `Your Google Drive account ${emailParam ? `(${emailParam}) ` : ''}has been successfully linked.`,
+      })
+      refetchDriveConn()
+      refetchDriveStatus()
+      setShowPersonalDrive(true)
+      const newParams = new URLSearchParams(searchParams)
+      newParams.delete('drive_connected')
+      newParams.delete('email')
+      setSearchParams(newParams, { replace: true })
+    } else if (errorParam) {
+      showToast({
+        type: 'error',
+        title: 'Google Drive Connection Failed',
+        message: `Unable to link Google Drive: ${errorParam}`,
+      })
+      const newParams = new URLSearchParams(searchParams)
+      newParams.delete('drive_error')
+      setSearchParams(newParams, { replace: true })
+    }
+  }, [searchParams, setSearchParams, showToast, refetchDriveConn, refetchDriveStatus])
 
   const { data: visionStatus } = useQuery({
     queryKey: ['cloudVisionStatus'],
@@ -199,6 +252,64 @@ export const Settings: React.FC = () => {
         title: 'Role Update Failed',
         message: err?.message || 'Insufficient permissions to change role.',
       })
+    }
+  }
+
+  const handleConnectDrive = async () => {
+    setConnectingDrive(true)
+    try {
+      const res = await driveService.getConnectUrl({ returnTo: '/settings' })
+      if (res.auth_url) {
+        window.location.href = res.auth_url
+      }
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Connection Error',
+        message: err?.message || 'Failed to initiate Google sign-in flow.',
+      })
+      setConnectingDrive(false)
+    }
+  }
+
+  const handleReconnectDrive = async () => {
+    setConnectingDrive(true)
+    try {
+      const res = await driveService.reconnect({ returnTo: '/settings' })
+      if (res.auth_url) {
+        window.location.href = res.auth_url
+      }
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Reconnection Error',
+        message: err?.message || 'Failed to initiate Google reconnection.',
+      })
+      setConnectingDrive(false)
+    }
+  }
+
+  const handleDisconnectDrive = async () => {
+    if (!window.confirm('Disconnect your Google Drive account? Original files in Google Drive will remain untouched.')) return
+    setDisconnectingDrive(true)
+    try {
+      await driveService.disconnect()
+      showToast({
+        type: 'success',
+        title: 'Google Drive Disconnected',
+        message: 'Your Google Drive account was disconnected. Original files and archive records were preserved.',
+      })
+      refetchDriveConn()
+      refetchDriveStatus()
+      setShowPersonalDrive(false)
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Disconnect Failed',
+        message: err?.message || 'Failed to disconnect Google Drive.',
+      })
+    } finally {
+      setDisconnectingDrive(false)
     }
   }
 
@@ -326,7 +437,7 @@ export const Settings: React.FC = () => {
         </CardContent>
       </Card>
 
-      {/* 3. Cloud Storage Integration (Google Drive API v3) */}
+      {/* 3. Cloud Storage Integration (Google Drive API v3 & OAuth 2.0) */}
       <Card>
         <CardHeader className="flex flex-row items-start justify-between gap-3">
           <div>
@@ -335,12 +446,12 @@ export const Settings: React.FC = () => {
               <CardTitle>Cloud Storage Connection (Google Drive)</CardTitle>
             </div>
             <CardDescription>
-              Google Drive API v3 public-resource indexing and OAuth 2.0 readiness.
+              Google Drive OAuth 2.0 user storage access and API v3 public-resource indexing.
             </CardDescription>
           </div>
-          {driveStatusLoading ? (
+          {driveStatusLoading || driveConnLoading ? (
             <Badge variant="neutral" size="sm">Checking...</Badge>
-          ) : driveStatus?.private_drive_access_available ? (
+          ) : driveConnection?.connected ? (
             <Badge variant="success" size="sm">OAuth Connected</Badge>
           ) : driveStatus?.api_key_configured ? (
             <Badge variant="info" size="sm">API Key Ready (Public Only)</Badge>
@@ -351,17 +462,17 @@ export const Settings: React.FC = () => {
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-400">Google Drive API v3 (Public Resources)</div>
+              <div className="text-slate-400">Personal Drive OAuth 2.0</div>
               <div className="font-semibold text-slate-900 mt-1">
-                {driveStatus?.api_key_configured ? 'Configured on Backend' : 'Not Configured'}
+                {driveConnection?.connected && driveConnection.google_email
+                  ? `Connected (${driveConnection.google_email})`
+                  : 'Not Connected'}
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-400">Private Drive OAuth 2.0</div>
+              <div className="text-slate-400">Google Drive API v3 (Public Resources)</div>
               <div className="font-semibold text-slate-900 mt-1">
-                {driveStatus?.user_connected && driveStatus.google_email
-                  ? `Connected (${driveStatus.google_email})`
-                  : 'Not Connected (OAuth Deferred)'}
+                {driveStatus?.api_key_configured ? 'Configured on Backend' : 'Not Configured'}
               </div>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
@@ -374,16 +485,141 @@ export const Settings: React.FC = () => {
             </div>
           </div>
 
-          {driveStatus?.oauth_notice && (
-            <Alert variant="warning" title="Private Drive Access Requires Google OAuth 2.0">
-              {driveStatus.oauth_notice}
-            </Alert>
+          {/* Personal Google Drive Account Card */}
+          <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                {driveConnection?.profile_picture ? (
+                  <img
+                    src={driveConnection.profile_picture}
+                    alt={driveConnection.google_email || 'Google User'}
+                    className="w-10 h-10 rounded-full border border-slate-200 object-cover"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-full bg-cws-navy/10 text-cws-navy flex items-center justify-center font-bold text-sm">
+                    {driveConnection?.google_email ? driveConnection.google_email[0].toUpperCase() : 'G'}
+                  </div>
+                )}
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 flex items-center gap-2">
+                    <span>Personal Google Drive Account</span>
+                    {driveConnection?.connected ? (
+                      <Badge variant="success" size="sm">Active</Badge>
+                    ) : driveConnection?.connection_status === 'expired' ? (
+                      <Badge variant="warning" size="sm">Expired</Badge>
+                    ) : (
+                      <Badge variant="neutral" size="sm">Disconnected</Badge>
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    {driveConnection?.connected && driveConnection.google_email
+                      ? driveConnection.google_email
+                      : driveConnection?.connection_status === 'expired' && driveConnection.google_email
+                      ? `Authorization expired (${driveConnection.google_email}) — please reconnect`
+                      : 'No personal Google Drive connected.'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {driveConnection?.connected ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setShowPersonalDrive(prev => !prev)}
+                      leftIcon={<FolderOpen className="w-3.5 h-3.5" />}
+                    >
+                      {showPersonalDrive ? 'Hide File Browser' : 'Browse My Drive'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleReconnectDrive}
+                      disabled={connectingDrive}
+                      leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${connectingDrive ? 'animate-spin' : ''}`} />}
+                    >
+                      Switch Account
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleDisconnectDrive}
+                      disabled={disconnectingDrive}
+                      className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                      leftIcon={<LogOut className="w-3.5 h-3.5" />}
+                    >
+                      {disconnectingDrive ? 'Disconnecting...' : 'Disconnect Google Drive'}
+                    </Button>
+                  </>
+                ) : driveConnection?.connection_status === 'expired' ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={handleReconnectDrive}
+                      disabled={connectingDrive}
+                      leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${connectingDrive ? 'animate-spin' : ''}`} />}
+                    >
+                      {connectingDrive ? 'Reconnecting...' : 'Reconnect Google Drive'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleDisconnectDrive}
+                      disabled={disconnectingDrive}
+                      className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                      leftIcon={<LogOut className="w-3.5 h-3.5" />}
+                    >
+                      Disconnect
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={handleConnectDrive}
+                    disabled={connectingDrive}
+                    leftIcon={<Cloud className="w-3.5 h-3.5" />}
+                  >
+                    {connectingDrive ? 'Connecting...' : 'Connect Google Drive'}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-500 bg-slate-50 rounded-lg p-2.5 flex items-start gap-2 border border-slate-100">
+              <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <span className="font-semibold text-slate-700">Read-Only Safety Guarantee:</span> Requests minimum read-only permissions (<code>drive.readonly</code>) to browse folders and read images for wildlife metadata indexing and Cloud Vision analysis. Original files in your Google Drive will never be modified, renamed, deleted, or relocated.
+              </div>
+            </div>
+
+            {!driveStatus?.oauth_configured && !driveConnection?.connected && (
+              <div className="text-xs text-amber-800 bg-amber-50 rounded-lg p-2.5 border border-amber-200">
+                <span className="font-semibold">Backend Configuration Notice:</span> Google Cloud OAuth credentials (<code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, <code>GOOGLE_DRIVE_REDIRECT_URI</code>) must be configured in your Render backend environment before authorizing live Google accounts.
+              </div>
+            )}
+          </div>
+
+          {/* Personal Google Drive File Explorer */}
+          {showPersonalDrive && driveConnection?.connected && (
+            <PersonalDriveBrowser
+              canImport={canImportDrive}
+              onReconnectRequested={handleReconnectDrive}
+            />
           )}
 
           {driveStatus?.api_key_configured && (
-            <div className="space-y-3 pt-1 border-t border-slate-100">
+            <div className="space-y-3 pt-2 border-t border-slate-100">
               <div className="text-xs font-semibold text-slate-800">
-                Browse & Import Public Google Drive Folder
+                Browse & Import Public Google Drive Folder (API Key Mode)
               </div>
               <form
                 onSubmit={async e => {

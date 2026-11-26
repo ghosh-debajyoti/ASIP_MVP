@@ -61,6 +61,9 @@ class TaggingService:
                 .first()
             )
             if conn:
+                from app.services.drive.multiuser_drive_service import MultiUserDriveService
+
+                MultiUserDriveService.refresh_connection_tokens(db, conn)
                 raw_access = decrypt_token(conn.encrypted_access_token)
                 raw_refresh = decrypt_token(conn.encrypted_refresh_token)
                 if raw_access and not raw_access.startswith("mock-"):

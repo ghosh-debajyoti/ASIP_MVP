@@ -1,6 +1,8 @@
 import { apiClient } from './api'
 import {
   CloudVisionStatus,
+  DriveConnection,
+  DriveConnectUrlResponse,
   DriveFileItem,
   DriveFilesResponse,
   DriveImportRequest,
@@ -31,6 +33,109 @@ function normalizeDriveFile(raw: any): DriveFileItem {
 export const driveService = {
   getIntegrationStatus: (): Promise<DriveIntegrationStatus> => {
     return apiClient<DriveIntegrationStatus>('/drive/status')
+  },
+
+  getConnection: (): Promise<DriveConnection> => {
+    return apiClient<DriveConnection>('/drive/connection')
+  },
+
+  getConnectUrl: (params: { redirectUri?: string; returnTo?: string } = {}): Promise<DriveConnectUrlResponse> => {
+    const query = new URLSearchParams()
+    if (params.redirectUri) query.set('redirect_uri', params.redirectUri)
+    if (params.returnTo) query.set('return_to', params.returnTo)
+    const qs = query.toString()
+    return apiClient<DriveConnectUrlResponse>(`/drive/connect${qs ? `?${qs}` : ''}`)
+  },
+
+  reconnect: (params: { returnTo?: string } = {}): Promise<DriveConnectUrlResponse> => {
+    const query = new URLSearchParams()
+    if (params.returnTo) query.set('return_to', params.returnTo)
+    const qs = query.toString()
+    return apiClient<DriveConnectUrlResponse>(`/drive/reconnect${qs ? `?${qs}` : ''}`, {
+      method: 'POST',
+    })
+  },
+
+  disconnect: (): Promise<{ success: boolean; disconnected: boolean; message: string }> => {
+    return apiClient<{ success: boolean; disconnected: boolean; message: string }>('/drive/disconnect', {
+      method: 'DELETE',
+    })
+  },
+
+  listUserFiles: async (
+    params: {
+      folderId?: string
+      search?: string
+      mimeFilter?: string
+      pageSize?: number
+      pageToken?: string
+    } = {}
+  ): Promise<DriveFilesResponse> => {
+    const query = new URLSearchParams()
+    if (params.folderId) query.set('folder_id', params.folderId)
+    if (params.search) query.set('search', params.search)
+    if (params.mimeFilter) query.set('mime_filter', params.mimeFilter)
+    if (params.pageSize) query.set('page_size', String(params.pageSize))
+    if (params.pageToken) query.set('page_token', params.pageToken)
+
+    const qs = query.toString()
+    const endpoint = params.folderId
+      ? `/drive/folders/${encodeURIComponent(params.folderId)}${qs ? `?${qs}` : ''}`
+      : `/drive/files${qs ? `?${qs}` : ''}`
+    const res = await apiClient<any>(endpoint)
+    return {
+      files: Array.isArray(res.files) ? res.files.map(normalizeDriveFile) : [],
+      next_page_token: res.next_page_token ?? undefined,
+      current_folder: res.current_folder ?? undefined,
+      breadcrumbs: Array.isArray(res.breadcrumbs) ? res.breadcrumbs : [],
+      total_count: res.total_count ?? 0,
+      success: Boolean(res.success),
+    }
+  },
+
+  importUserFiles: (payload: DriveImportRequest): Promise<DriveImportResponse> => {
+    return apiClient<DriveImportResponse>('/drive/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        file_ids: payload.file_ids,
+        target_folder_id: payload.target_folder_id,
+        share_to_cws: Boolean(payload.share_to_cws),
+        photographer: payload.photographer,
+        location: payload.location,
+        programme: payload.programme,
+        run_cloud_vision: Boolean(payload.run_cloud_vision),
+      }),
+    })
+  },
+
+  indexUserFolder: (
+    folderId: string,
+    options: {
+      shareToCws?: boolean
+      runCloudVision?: boolean
+      photographer?: string
+      location?: string
+      programme?: string
+    } = {}
+  ): Promise<DrivePublicFolderIndexResponse> => {
+    const cleanFolder = folderId.trim() || 'root'
+    return apiClient<DrivePublicFolderIndexResponse>(
+      `/drive/folders/${encodeURIComponent(cleanFolder)}/index`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          share_to_cws: options.shareToCws ?? true,
+          run_cloud_vision: options.runCloudVision ?? true,
+          photographer: options.photographer,
+          location: options.location,
+          programme: options.programme,
+        }),
+      }
+    )
+  },
+
+  getSyncJobStatus: (jobId: string): Promise<DriveSyncJobStatus> => {
+    return apiClient<DriveSyncJobStatus>(`/drive/sync-jobs/${encodeURIComponent(jobId)}`)
   },
 
   listPublicFolder: async (

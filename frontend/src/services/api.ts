@@ -15,9 +15,14 @@ export class ApiError extends Error {
 }
 
 export function buildApiUrl(endpoint: string): string {
-  const cleanBase = API_BASE_URL.replace(/\/$/, '')
+  const cleanBase = API_BASE_URL.trim().replace(/\/$/, '')
   let cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`
-  if (cleanBase.endsWith('/api') && (cleanEndpoint === '/api' || cleanEndpoint.startsWith('/api/'))) {
+  const isAbsoluteHttp = /^https?:\/\//i.test(cleanBase)
+  if (isAbsoluteHttp && !cleanBase.endsWith('/api') && !cleanBase.endsWith('/api/v1')) {
+    if (cleanEndpoint !== '/api' && !cleanEndpoint.startsWith('/api/')) {
+      cleanEndpoint = `/api${cleanEndpoint}`
+    }
+  } else if (cleanBase.endsWith('/api') && (cleanEndpoint === '/api' || cleanEndpoint.startsWith('/api/'))) {
     cleanEndpoint = cleanEndpoint.slice(4) || '/'
   }
   return `${cleanBase}${cleanEndpoint}`

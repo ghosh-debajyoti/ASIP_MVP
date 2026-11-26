@@ -83,6 +83,7 @@ class DriveImportRequest(BaseModel):
     photographer: Optional[str] = None
     location: Optional[str] = None
     programme: Optional[str] = None
+    run_cloud_vision: bool = False
 
 
 class DriveImportResponse(BaseModel):
