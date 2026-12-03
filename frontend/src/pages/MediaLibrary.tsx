@@ -93,6 +93,7 @@ export const MediaLibrary: React.FC = () => {
     queryKey: ['driveConnection'],
     queryFn: () => driveService.getConnection(),
     enabled: isAuthenticated,
+    staleTime: 0,
   })
 
   const { data: visionStatus, refetch: refetchVisionStatus } = useQuery({
@@ -113,6 +114,7 @@ export const MediaLibrary: React.FC = () => {
         title: 'Google Drive Connected',
         message: `Your Google Drive account ${emailParam ? `(${emailParam}) ` : ''}is active.`,
       })
+      queryClient.invalidateQueries({ queryKey: ['driveConnection'] })
       refetchDriveConn()
       const newParams = new URLSearchParams(searchParams)
       newParams.delete('drive_connected')
@@ -270,6 +272,7 @@ export const MediaLibrary: React.FC = () => {
             variant="outline"
             size="sm"
             onClick={() => {
+              refetchDriveConn()
               setDriveModalTab(driveConnection?.connected || !driveStatus?.api_key_configured ? 'personal' : 'public')
               setShowIndexModal(true)
             }}
@@ -308,6 +311,7 @@ export const MediaLibrary: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      refetchDriveConn()
                       setDriveModalTab('personal')
                       setShowIndexModal(true)
                     }}
@@ -611,6 +615,10 @@ export const MediaLibrary: React.FC = () => {
                     success: true,
                   })
                   setShowIndexModal(false)
+                }}
+                onConnectRequested={async () => {
+                  const res = await driveService.getConnectUrl({ returnTo: '/media' })
+                  if (res.auth_url) window.location.href = res.auth_url
                 }}
                 onReconnectRequested={async () => {
                   const res = await driveService.reconnect({ returnTo: '/media' })

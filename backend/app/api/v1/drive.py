@@ -190,6 +190,17 @@ def get_current_drive_connection(
     conn = MultiUserDriveService.get_user_connection(db, current_user, include_expired=True)
     configured = MultiUserDriveService.is_oauth_configured()
 
+    if conn and conn.connection_status == "active" and MultiUserDriveService.is_production_env() and configured:
+        from app.core.encryption import decrypt_token
+
+        has_decryptable_token = bool(
+            decrypt_token(conn.encrypted_access_token) or decrypt_token(conn.encrypted_refresh_token)
+        )
+        if not has_decryptable_token:
+            conn.connection_status = "expired"
+            db.commit()
+            db.refresh(conn)
+
     if not conn:
         return DriveConnectionResponse(
             connected=False,

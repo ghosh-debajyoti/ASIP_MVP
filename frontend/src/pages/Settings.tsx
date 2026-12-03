@@ -84,6 +84,7 @@ export const Settings: React.FC = () => {
     queryKey: ['driveConnection'],
     queryFn: () => driveService.getConnection(),
     enabled: Boolean(isAuthenticated),
+    staleTime: 0,
   })
 
   // Personal Google Drive Browser toggle & OAuth actions state
@@ -113,6 +114,7 @@ export const Settings: React.FC = () => {
         title: 'Google Drive Connected',
         message: `Your Google Drive account ${emailParam ? `(${emailParam}) ` : ''}has been successfully linked.`,
       })
+      queryClient.invalidateQueries({ queryKey: ['driveConnection'] })
       refetchDriveConn()
       refetchDriveStatus()
       setShowPersonalDrive(true)
@@ -299,7 +301,7 @@ export const Settings: React.FC = () => {
         title: 'Google Drive Disconnected',
         message: 'Your Google Drive account was disconnected. Original files and archive records were preserved.',
       })
-      refetchDriveConn()
+      await queryClient.invalidateQueries({ queryKey: ['driveConnection'] })
       refetchDriveStatus()
       setShowPersonalDrive(false)
     } catch (err: any) {
@@ -549,7 +551,13 @@ export const Settings: React.FC = () => {
                       type="button"
                       variant="primary"
                       size="sm"
-                      onClick={() => setShowPersonalDrive(prev => !prev)}
+                      onClick={() => {
+                        setShowPersonalDrive(prev => {
+                          const next = !prev
+                          if (next) refetchDriveConn()
+                          return next
+                        })
+                      }}
                       leftIcon={<FolderOpen className="w-3.5 h-3.5" />}
                     >
                       {showPersonalDrive ? 'Hide File Browser' : 'Browse My Drive'}
@@ -633,6 +641,7 @@ export const Settings: React.FC = () => {
           {showPersonalDrive && driveConnection?.connected && (
             <PersonalDriveBrowser
               canImport={canImportDrive}
+              onConnectRequested={handleConnectDrive}
               onReconnectRequested={handleReconnectDrive}
             />
           )}

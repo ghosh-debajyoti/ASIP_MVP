@@ -314,7 +314,12 @@ class MultiUserDriveService:
                 enc_refresh = encrypt_token(refresh_token) if refresh_token else None
 
         # Upsert or replace connection for this application user
-        conn = db.query(DriveConnection).filter(DriveConnection.app_user_id == user.id).first()
+        conn = (
+            db.query(DriveConnection)
+            .filter(DriveConnection.app_user_id == user.id)
+            .order_by(DriveConnection.connected_at.desc())
+            .first()
+        )
         if not conn:
             conn = DriveConnection(
                 app_user_id=user.id,
@@ -332,12 +337,18 @@ class MultiUserDriveService:
             )
             db.add(conn)
         else:
+            account_changed = bool(
+                (google_user_id and conn.google_user_id and conn.google_user_id != google_user_id)
+                or (google_email and conn.google_email and conn.google_email.lower() != google_email.lower())
+            )
             conn.google_user_id = google_user_id
             conn.google_email = google_email
             conn.profile_picture = profile_pic
             conn.encrypted_access_token = enc_access
             if enc_refresh:
                 conn.encrypted_refresh_token = enc_refresh
+            elif account_changed:
+                conn.encrypted_refresh_token = None
             conn.token_expiry = token_expiry
             conn.connection_status = "active"
             conn.scope = granted_scope
@@ -346,6 +357,18 @@ class MultiUserDriveService:
 
         db.commit()
         db.refresh(conn)
+
+        # Ensure any stale duplicate connection rows for this user remain disconnected
+        (
+            db.query(DriveConnection)
+            .filter(
+                DriveConnection.app_user_id == user.id,
+                DriveConnection.id != conn.id,
+                DriveConnection.connection_status.in_(["active", "expired"]),
+            )
+            .update({"connection_status": "disconnected"}, synchronize_session=False)
+        )
+        db.commit()
 
         # Log activity
         act = ActivityLog(
@@ -372,15 +395,56 @@ class MultiUserDriveService:
         include_expired: bool = False,
     ) -> Optional[DriveConnection]:
         """Retrieves the Google Drive connection owned by the given user."""
-        statuses = ["active", "expired"] if include_expired else ["active"]
+        active_conn = (
+            db.query(DriveConnection)
+            .filter(
+                DriveConnection.app_user_id == user.id,
+                DriveConnection.connection_status == "active",
+            )
+            .order_by(DriveConnection.connected_at.desc())
+            .first()
+        )
+        if active_conn or not include_expired:
+            return active_conn
         return (
             db.query(DriveConnection)
             .filter(
                 DriveConnection.app_user_id == user.id,
-                DriveConnection.connection_status.in_(statuses),
+                DriveConnection.connection_status == "expired",
             )
+            .order_by(DriveConnection.connected_at.desc())
             .first()
         )
+
+    @classmethod
+    def _require_active_connection(
+        cls,
+        db: Session,
+        user: User,
+        missing_message: Optional[str] = None,
+    ) -> DriveConnection:
+        """
+        Resolves the user's active Google Drive connection or raises clear,
+        user-facing HTTP 401/404 errors without awkward identifier wrapping.
+        """
+        conn = cls.get_user_connection(db, user, include_expired=True)
+        if conn and conn.connection_status == "expired":
+            raise CWSException(
+                status_code=401,
+                message=(
+                    f"Google Drive authorization for {user.full_name} has expired or was revoked. "
+                    "Please reconnect your Google Drive account."
+                ),
+                error_code="DRIVE_TOKEN_EXPIRED",
+            )
+        if not conn or conn.connection_status != "active":
+            raise CWSException(
+                status_code=404,
+                message=missing_message
+                or f"No active Google Drive connection found for {user.full_name}. Please connect your Google Drive account first.",
+                error_code="GOOGLE_DRIVE_CONNECTION_NOT_FOUND",
+            )
+        return conn
 
     @classmethod
     def disconnect_connection(cls, db: Session, user: User) -> bool:
@@ -580,12 +644,11 @@ class MultiUserDriveService:
         page_token: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Lists files and folders accessible from the user's connected Google account."""
-        conn = cls.get_user_connection(db, user)
-        if not conn:
-            raise NotFoundException(
-                resource="Google Drive Connection",
-                identifier=f"Please connect your Google Drive account first for user {user.full_name}.",
-            )
+        conn = cls._require_active_connection(
+            db,
+            user,
+            missing_message=f"No active Google Drive connection found for {user.full_name}. Please connect your Google Drive account first.",
+        )
 
         adapter = cls.get_adapter_for_user(conn, db=db)
         res = adapter.list_files(
@@ -650,12 +713,11 @@ class MultiUserDriveService:
                 f"Cannot import more than {MAX_IMPORT_BATCH_SIZE} files in a single request."
             )
 
-        conn = cls.get_user_connection(db, user)
-        if not conn:
-            raise NotFoundException(
-                resource="Google Drive Connection",
-                identifier="No active Google Drive connection found. Please connect your Drive account.",
-            )
+        conn = cls._require_active_connection(
+            db,
+            user,
+            missing_message="No active Google Drive connection found. Please connect your Google Drive account first.",
+        )
 
         adapter = cls.get_adapter_for_user(conn, db=db)
         is_live_adapter = isinstance(adapter, RealGoogleDriveAdapter)
@@ -1138,12 +1200,11 @@ class MultiUserDriveService:
         """
         Validates user's active Google Drive OAuth connection & folder access and queues a SyncLog job.
         """
-        conn = cls.get_user_connection(db, user)
-        if not conn:
-            raise NotFoundException(
-                resource="Google Drive Connection",
-                identifier="No active Google Drive connection found. Please connect your Drive account first.",
-            )
+        conn = cls._require_active_connection(
+            db,
+            user,
+            missing_message="No active Google Drive connection found. Please connect your Google Drive account first.",
+        )
 
         target_folder_id = "root" if not folder_id or folder_id == "root" else validate_drive_resource_id(folder_id, "folder")
         adapter = cls.get_adapter_for_user(conn, db=db)
@@ -1209,12 +1270,11 @@ class MultiUserDriveService:
             drive_connection_id: Optional[str] = None
             google_email_label: Optional[str] = None
             if mode == "oauth":
-                conn = cls.get_user_connection(db, user)
-                if not conn:
-                    raise NotFoundException(
-                        resource="Google Drive Connection",
-                        identifier="Active Google Drive connection is required for background indexing.",
-                    )
+                conn = cls._require_active_connection(
+                    db,
+                    user,
+                    missing_message="Active Google Drive connection is required for background indexing.",
+                )
                 adapter = cls.get_adapter_for_user(conn, db=db)
                 drive_connection_id = conn.id
                 google_email_label = conn.google_email

@@ -23,6 +23,7 @@ interface PersonalDriveBrowserProps {
   canImport: boolean
   onImportSuccess?: () => void
   onIndexJobStarted?: (job: DrivePublicFolderIndexResponse) => void
+  onConnectRequested?: () => void
   onReconnectRequested?: () => void
   maxHeightClass?: string
 }
@@ -31,6 +32,7 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
   canImport,
   onImportSuccess,
   onIndexJobStarted,
+  onConnectRequested,
   onReconnectRequested,
   maxHeightClass = 'max-h-72',
 }) => {
@@ -45,6 +47,8 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [isExpiredError, setIsExpiredError] = useState(false)
+  const [isNotConnectedError, setIsNotConnectedError] = useState(false)
+  const [connectingAction, setConnectingAction] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [importing, setImporting] = useState(false)
   const [indexingFolder, setIndexingFolder] = useState(false)
@@ -55,11 +59,57 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
   const [location, setLocation] = useState('')
   const [programme, setProgramme] = useState('')
 
+  const syncConnectionError = useCallback(
+    (err: any) => {
+      const expired = err?.errorCode === 'DRIVE_TOKEN_EXPIRED' || err?.status === 401
+      const notConnected =
+        err?.errorCode === 'GOOGLE_DRIVE_CONNECTION_NOT_FOUND' || err?.status === 404
+      if (expired || notConnected) {
+        queryClient.invalidateQueries({ queryKey: ['driveConnection'] })
+      }
+      return { expired, notConnected }
+    },
+    [queryClient]
+  )
+
+  const handleConnectOrReconnect = async () => {
+    if (isExpiredError && onReconnectRequested) {
+      onReconnectRequested()
+      return
+    }
+    if (onConnectRequested) {
+      onConnectRequested()
+      return
+    }
+    if (onReconnectRequested) {
+      onReconnectRequested()
+      return
+    }
+    setConnectingAction(true)
+    try {
+      const returnTo = window.location.pathname || '/media'
+      const res = isExpiredError
+        ? await driveService.reconnect({ returnTo })
+        : await driveService.getConnectUrl({ returnTo })
+      if (res.auth_url) {
+        window.location.href = res.auth_url
+      }
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Google Drive Connection Error',
+        message: err?.message || 'Unable to start Google Drive sign-in.',
+      })
+      setConnectingAction(false)
+    }
+  }
+
   const loadFiles = useCallback(
     async (targetFolderId?: string | null, query?: string, pageToken?: string) => {
       setLoading(true)
       setErrorMsg(null)
       setIsExpiredError(false)
+      setIsNotConnectedError(false)
       try {
         const res = await driveService.listUserFiles({
           folderId: targetFolderId && targetFolderId !== 'root' ? targetFolderId : undefined,
@@ -78,8 +128,10 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
         setBreadcrumbs(res.breadcrumbs || [])
       } catch (err: any) {
         const msg = err?.message || 'Unable to load files from your Google Drive.'
+        const { expired, notConnected } = syncConnectionError(err)
         setErrorMsg(msg)
-        setIsExpiredError(err?.errorCode === 'DRIVE_TOKEN_EXPIRED' || err?.status === 401)
+        setIsExpiredError(expired)
+        setIsNotConnectedError(notConnected)
         if (!pageToken) {
           setFiles([])
         }
@@ -87,7 +139,7 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
         setLoading(false)
       }
     },
-    []
+    [syncConnectionError]
   )
 
   useEffect(() => {
@@ -135,6 +187,7 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
       onImportSuccess?.()
       await loadFiles(folderId, search)
     } catch (err: any) {
+      syncConnectionError(err)
       showToast({
         type: 'error',
         title: 'Import Failed',
@@ -162,6 +215,7 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
       })
       onIndexJobStarted?.(job)
     } catch (err: any) {
+      syncConnectionError(err)
       showToast({
         type: 'error',
         title: 'Folder Indexing Failed',
@@ -282,12 +336,31 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
 
       {errorMsg && (
         <div className="p-3">
-          <Alert variant={isExpiredError ? 'warning' : 'error'} title="Google Drive Request Failed">
+          <Alert
+            variant={isExpiredError || isNotConnectedError ? 'warning' : 'error'}
+            title={
+              isExpiredError
+                ? 'Google Drive Authorization Expired'
+                : isNotConnectedError
+                ? 'Google Drive Not Connected'
+                : 'Google Drive Request Failed'
+            }
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>{errorMsg}</span>
-              {isExpiredError && onReconnectRequested && (
-                <Button type="button" variant="outline" size="sm" onClick={onReconnectRequested}>
-                  Reconnect Drive
+              {(isExpiredError || isNotConnectedError) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={connectingAction}
+                  onClick={handleConnectOrReconnect}
+                >
+                  {connectingAction
+                    ? 'Redirecting...'
+                    : isExpiredError
+                    ? 'Reconnect Drive'
+                    : 'Connect Google Drive'}
                 </Button>
               )}
             </div>
@@ -300,11 +373,11 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
           <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-slate-400" />
           Loading files from your Google Drive...
         </div>
-      ) : files.length === 0 ? (
+      ) : !errorMsg && files.length === 0 ? (
         <div className="p-8 text-center text-xs text-slate-400">
           No accessible image files or folders found here.
         </div>
-      ) : (
+      ) : files.length === 0 ? null : (
         <div className={`divide-y divide-slate-100 ${maxHeightClass} overflow-y-auto`}>
           {files.map(file => {
             const isSelected = selectedIds.includes(file.id)

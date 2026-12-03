@@ -520,3 +520,67 @@ def test_user_oauth_folder_index_job_and_import_with_cloud_vision(client, editor
     assert status_res.json()["status"] in ("syncing", "success")
 
 
+def test_missing_and_expired_connection_return_clean_diagnostics(
+    client, viewer_headers, admin_headers, db_session, monkeypatch
+):
+    """
+    Verifies clean error handling for missing/expired Google Drive connections:
+    - Disconnected user receives clean 404 GOOGLE_DRIVE_CONNECTION_NOT_FOUND without 'with identifier' wrapping
+    - Expired connection receives 401 DRIVE_TOKEN_EXPIRED rather than 404
+    - Production GET /api/drive/connection detects un-decryptable stored tokens as 'expired'
+    """
+    from datetime import datetime, timezone
+    from app.core.config import settings
+
+    # 1. User with no Drive connection gets clean 404 message
+    res_missing = client.get("/api/drive/files", headers=viewer_headers)
+    assert res_missing.status_code == 404
+    body_missing = res_missing.json()
+    assert body_missing["error_code"] == "GOOGLE_DRIVE_CONNECTION_NOT_FOUND"
+    assert "with identifier" not in body_missing["message"]
+    assert "connect your google drive account" in body_missing["message"].lower()
+
+    # 2. User with an expired connection row gets 401 DRIVE_TOKEN_EXPIRED (prompting reconnect)
+    conn = DriveConnection(
+        app_user_id="test-usr-viewer",
+        google_user_id="g-viewer-exp",
+        google_email="viewer.expired@cwsindia.org",
+        encrypted_access_token=None,
+        encrypted_refresh_token=None,
+        token_expiry=datetime.now(timezone.utc),
+        connection_status="expired",
+        connected_at=datetime.now(timezone.utc),
+    )
+    db_session.add(conn)
+    db_session.commit()
+
+    res_expired = client.get("/api/drive/files", headers=viewer_headers)
+    assert res_expired.status_code == 401
+    assert res_expired.json()["error_code"] == "DRIVE_TOKEN_EXPIRED"
+
+    # 3. Production status check detects undecryptable ciphertext (e.g., rotated ENCRYPTION_KEY)
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "1234567890-render.apps.googleusercontent.com")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "GOCSPX-render-secret-12345")
+
+    bad_conn = DriveConnection(
+        app_user_id="test-usr-admin",
+        google_user_id="g-admin-bad-cipher",
+        google_email="admin.cipher@cwsindia.org",
+        encrypted_access_token="not-valid-fernet-token",
+        encrypted_refresh_token=None,
+        token_expiry=datetime.now(timezone.utc),
+        connection_status="active",
+        connected_at=datetime.now(timezone.utc),
+    )
+    db_session.add(bad_conn)
+    db_session.commit()
+
+    conn_res = client.get("/api/drive/connection", headers=admin_headers)
+    assert conn_res.status_code == 200
+    conn_data = conn_res.json()
+    assert conn_data["connected"] is False
+    assert conn_data["connection_status"] == "expired"
+
+
+
