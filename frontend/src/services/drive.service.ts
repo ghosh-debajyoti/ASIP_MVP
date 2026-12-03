@@ -204,16 +204,24 @@ export const driveService = {
     return apiClient<CloudVisionStatus>('/ai/cloud-vision/status')
   },
 
-  analyzeMediaWithCloudVision: (
+  analyzeMediaWithAI: (
     mediaId: string,
-    options: { background?: boolean; force?: boolean } = {}
+    options: { background?: boolean; force?: boolean; provider?: 'auto' | 'cloud_vision' } = {}
   ): Promise<MediaItem | { queued: boolean; media_id: string; status: string; message: string }> => {
     const query = new URLSearchParams()
     if (options.background) query.set('background', 'true')
     if (options.force) query.set('force', 'true')
     const qs = query.toString()
-    return apiClient(`/ai/cloud-vision/analyze/${encodeURIComponent(mediaId)}${qs ? `?${qs}` : ''}`, {
+    const basePath = options.provider === 'cloud_vision' ? '/ai/cloud-vision/analyze' : '/ai/analyze'
+    return apiClient(`${basePath}/${encodeURIComponent(mediaId)}${qs ? `?${qs}` : ''}`, {
       method: 'POST',
     })
+  },
+
+  analyzeMediaWithCloudVision: (
+    mediaId: string,
+    options: { background?: boolean; force?: boolean } = {}
+  ): Promise<MediaItem | { queued: boolean; media_id: string; status: string; message: string }> => {
+    return driveService.analyzeMediaWithAI(mediaId, { ...options, provider: 'cloud_vision' })
   },
 }

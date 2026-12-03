@@ -425,7 +425,28 @@ export const Settings: React.FC = () => {
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3 text-xs text-slate-600">
             <Cpu className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
             <div className="space-y-1">
-              <div className="font-semibold text-slate-800">AI Vision Processing Configuration</div>
+              <div className="font-semibold text-slate-800 flex items-center gap-2 flex-wrap">
+                <span>AI Vision Processing Configuration</span>
+                {visionStatus && (
+                  <Badge
+                    variant={
+                      visionStatus.gemini_configured ||
+                      (visionStatus.enabled && visionStatus.api_key_configured)
+                        ? 'info'
+                        : 'neutral'
+                    }
+                    size="sm"
+                  >
+                    {visionStatus.ai_provider === 'gemini' ||
+                    (visionStatus.gemini_configured &&
+                      (!visionStatus.enabled || !visionStatus.api_key_configured))
+                      ? `Gemini (${visionStatus.ai_model || 'gemini-2.5-flash'})`
+                      : visionStatus.gemini_configured
+                      ? 'Cloud Vision v1 + Gemini Fallback'
+                      : `Provider: ${visionStatus.ai_provider}`}
+                  </Badge>
+                )}
+              </div>
               <p className="leading-relaxed">
                 AI vision credentials and model selection (<code>AI_PROVIDER</code>,{' '}
                 <code>AI_MODEL</code>, <code>GEMINI_API_KEY</code>) are managed securely on the

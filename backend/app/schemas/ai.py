@@ -30,6 +30,9 @@ class CloudVisionStatusResponse(BaseModel):
     monthly_request_limit: int
     remaining_budget: int
     month: str
+    ai_provider: str = "mock"
+    ai_model: Optional[str] = None
+    gemini_configured: bool = False
     success: bool = True
 
 

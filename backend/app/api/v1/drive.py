@@ -344,7 +344,11 @@ def import_selected_files(
         programme=payload.programme,
         run_cloud_vision=payload.run_cloud_vision,
     )
-    if payload.run_cloud_vision and settings.CLOUD_VISION_ENABLED and res.get("imported_items"):
+    if (
+        payload.run_cloud_vision
+        and (settings.CLOUD_VISION_ENABLED or TaggingService.is_gemini_configured())
+        and res.get("imported_items")
+    ):
         bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind())
         for item in res["imported_items"]:
             if item.get("media_type") == "image":
@@ -513,7 +517,11 @@ def import_public_drive_files(
         location=payload.location,
         programme=payload.programme,
     )
-    if payload.run_cloud_vision and settings.CLOUD_VISION_ENABLED and res.get("imported_items"):
+    if (
+        payload.run_cloud_vision
+        and (settings.CLOUD_VISION_ENABLED or TaggingService.is_gemini_configured())
+        and res.get("imported_items")
+    ):
         bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=db.get_bind())
         for item in res["imported_items"]:
             background_tasks.add_task(

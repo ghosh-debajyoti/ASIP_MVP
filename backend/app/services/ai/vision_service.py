@@ -496,14 +496,41 @@ class CloudVisionService(BaseAIProvider):
                     try:
                         err_body = response.json().get("error", {})
                         api_msg = str(err_body.get("message") or "")
-                        if "api key not valid" in api_msg.lower() or "api_key_invalid" in api_msg.lower():
+                        reasons: List[str] = []
+                        for detail_item in err_body.get("details") or []:
+                            if isinstance(detail_item, dict) and detail_item.get("reason"):
+                                reasons.append(str(detail_item["reason"]))
+                        reason_tag = reasons[0] if reasons else ""
+                        api_msg_lower = api_msg.lower()
+
+                        if "api key not valid" in api_msg_lower or "api_key_invalid" in api_msg_lower or reason_tag == "API_KEY_INVALID":
                             raise AIProviderConfigurationError(
                                 "Google Cloud Vision API key is invalid or unauthorized for Cloud Vision API v1."
                             )
-                        if "quota" in api_msg.lower() or "rate" in api_msg.lower():
+                        if "quota" in api_msg_lower or "rate" in api_msg_lower:
                             raise AIProviderError("Google Cloud Vision quota exceeded.", status_code=429)
-                        if api_msg:
-                            err_msg = f"Google Cloud Vision rejected request (HTTP {response.status_code}): {api_msg[:200]}"
+
+                        if reason_tag == "BILLING_DISABLED" or "billing" in api_msg_lower:
+                            err_msg = (
+                                "Google Cloud Vision rejected request (HTTP 403) [BILLING_DISABLED]: "
+                                "Cloud Billing must be enabled on the Google Cloud project owning GOOGLE_CLOUD_VISION_API_KEY "
+                                "(even within the free tier), or configure Gemini Vision (AI_PROVIDER=gemini)."
+                            )
+                        elif reason_tag == "SERVICE_DISABLED" or "has not been used in project" in api_msg_lower or "is disabled" in api_msg_lower:
+                            err_msg = (
+                                "Google Cloud Vision rejected request (HTTP 403) [SERVICE_DISABLED]: "
+                                "Enable Cloud Vision API (vision.googleapis.com) in Google Cloud Console for the project owning GOOGLE_CLOUD_VISION_API_KEY."
+                            )
+                        elif reason_tag in ("API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED") or "permission denied on the service" in api_msg_lower:
+                            label = reason_tag or "PERMISSION_DENIED"
+                            err_msg = (
+                                f"Google Cloud Vision rejected request (HTTP {response.status_code}) [{label}]: "
+                                "Enable Cloud Vision API & Cloud Billing in Google Cloud Console and ensure GOOGLE_CLOUD_VISION_API_KEY "
+                                "allows Cloud Vision API without HTTP referrer restrictions."
+                            )
+                        elif api_msg:
+                            suffix = f" [{reason_tag}]" if reason_tag else ""
+                            err_msg = f"Google Cloud Vision rejected request (HTTP {response.status_code}){suffix}: {api_msg[:200]}"
                     except (AIProviderConfigurationError, AIProviderError):
                         raise
                     except Exception:

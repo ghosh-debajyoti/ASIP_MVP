@@ -53,12 +53,12 @@ export const MediaDetails: React.FC = () => {
 
   const aiTaggingMutation = useMutation({
     mutationFn: () => {
-      const alreadyAnalyzed =
-        media?.ai_model === 'google-cloud-vision-v1' &&
-        (media?.ai_analysis_status === 'completed' || media?.ai_analysis_status === 'uncertain')
-      return driveService.analyzeMediaWithCloudVision(id!, {
+      const shouldForce = Boolean(
+        media?.ai_analysis_status && media.ai_analysis_status !== 'not_analyzed'
+      )
+      return driveService.analyzeMediaWithAI(id!, {
         background: true,
-        force: alreadyAnalyzed,
+        force: shouldForce,
       })
     },
     onSuccess: result => {
@@ -69,9 +69,9 @@ export const MediaDetails: React.FC = () => {
       const isQueued = 'queued' in result && result.queued
       showToast({
         type: 'success',
-        title: isQueued ? 'Cloud Vision Analysis Queued' : 'Cloud Vision Analysis Complete',
+        title: isQueued ? 'AI Analysis Queued' : 'AI Analysis Complete',
         message: isQueued
-          ? 'Processing with Google Cloud Vision v1 in the background.'
+          ? 'Processing image with backend AI Vision in the background.'
           : 'Structured AI suggestions generated for review.',
       })
     },

@@ -359,7 +359,7 @@ export const MediaLibrary: React.FC = () => {
               {driveStatus?.api_key_configured ? 'API Key Ready' : 'Not Configured'}
             </Badge>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <Sparkles className="w-4 h-4 text-cws-navy" />
             <span className="text-slate-500">Cloud Vision v1:</span>
             <Badge
@@ -372,6 +372,11 @@ export const MediaLibrary: React.FC = () => {
                 ? `${visionStatus.monthly_feature_units_used} / ${visionStatus.monthly_request_limit} units (${visionStatus.month})`
                 : 'Checking...'}
             </Badge>
+            {visionStatus?.gemini_configured && (
+              <Badge variant="success" size="sm">
+                Gemini ({visionStatus.ai_model || 'gemini-2.5-flash'}) Ready
+              </Badge>
+            )}
           </div>
         </div>
 

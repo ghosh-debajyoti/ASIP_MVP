@@ -669,6 +669,12 @@ class MultiUserDriveService:
             .all()
         }
 
+        from app.services.ai.tagging_service import TaggingService
+
+        can_run_ai = bool(
+            run_cloud_vision and (settings.CLOUD_VISION_ENABLED or TaggingService.is_gemini_configured())
+        )
+
         imported_items: List[Dict[str, Any]] = []
         skipped_items: List[Dict[str, Any]] = []
 
@@ -717,7 +723,7 @@ class MultiUserDriveService:
 
             media_type = "video" if is_video else "image"
             fname = f_meta.get("name") or f"DRIVE_FILE_{fid}"
-            should_analyze = bool(run_cloud_vision and settings.CLOUD_VISION_ENABLED and not is_video)
+            should_analyze = bool(can_run_ai and not is_video)
 
             species_common = None
             if not is_live_adapter:
@@ -1271,7 +1277,10 @@ class MultiUserDriveService:
                         continue
 
                     new_id = str(uuid.uuid4())
-                    should_analyze = bool(run_cloud_vision and settings.CLOUD_VISION_ENABLED)
+                    should_analyze = bool(
+                        run_cloud_vision
+                        and (settings.CLOUD_VISION_ENABLED or TaggingService.is_gemini_configured())
+                    )
                     db.add(
                         Media(
                             id=new_id,
@@ -1313,7 +1322,7 @@ class MultiUserDriveService:
                 if not page_token:
                     break
 
-            if run_cloud_vision and settings.CLOUD_VISION_ENABLED and newly_imported_ids:
+            if run_cloud_vision and (settings.CLOUD_VISION_ENABLED or TaggingService.is_gemini_configured()) and newly_imported_ids:
                 budget_exhausted = False
                 for mid in newly_imported_ids:
                     if budget_exhausted:
@@ -1324,7 +1333,7 @@ class MultiUserDriveService:
                             db.commit()
                         continue
                     try:
-                        TaggingService.trigger_cloud_vision_analysis(db=db, media_id=mid, user=user)
+                        TaggingService.trigger_preferred_ai_analysis(db=db, media_id=mid, user=user)
                     except CWSException as exc:
                         error_count += 1
                         error_notes.append(exc.message)

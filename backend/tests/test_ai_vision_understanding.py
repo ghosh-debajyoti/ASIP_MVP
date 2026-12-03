@@ -285,3 +285,127 @@ def test_uncertain_image_classification_and_provider_error_handling(client, edit
         settings.GEMINI_API_KEY = orig_key
         settings.AI_MAX_RETRIES = orig_retries
         settings.AI_RETRY_BACKOFF_SECONDS = orig_backoff
+
+
+def test_unified_analyze_fetches_oauth_drive_bytes_with_gemini(
+    client, admin_headers, db_session, monkeypatch
+):
+    """
+    Verifies POST /api/ai/analyze/{media_id} fetches image bytes from the user's
+    connected OAuth Google Drive when running with AI_PROVIDER='gemini' (without file upload).
+    """
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import MagicMock
+
+    from app.core.encryption import encrypt_token
+    from app.models.drive_connection import DriveConnection
+
+    now = datetime.now(timezone.utc)
+    conn = DriveConnection(
+        app_user_id="test-usr-admin",
+        google_user_id="g-oauth-gemini-user",
+        google_email="gemini.oauth@cwsindia.org",
+        encrypted_access_token=encrypt_token("ya29.oauth-gemini-access"),
+        encrypted_refresh_token=encrypt_token("1//oauth-gemini-refresh"),
+        token_expiry=now + timedelta(hours=1),
+        connection_status="active",
+        connected_at=now,
+    )
+    db_session.add(conn)
+    db_session.commit()
+
+    media_id = _create_test_media(
+        client,
+        admin_headers,
+        drive_id="oauth-gemini-img-01",
+        file_name="IMG_015.png",
+    )
+    png_bytes = _make_valid_png_bytes()
+
+    mock_drive_service = MagicMock()
+    mock_drive_service.files().get().execute.return_value = {
+        "id": "oauth-gemini-img-01",
+        "name": "IMG_015.png",
+        "mimeType": "image/png",
+        "size": str(len(png_bytes)),
+    }
+    mock_drive_service.files().get_media().execute.return_value = png_bytes
+
+    gemini_payload = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps(
+                                {
+                                    "description": "Bengal tiger drinking near woodland waterhole.",
+                                    "uncertain": False,
+                                    "uncertainty_reason": None,
+                                    "categories": [
+                                        {"name": "Nature & Wildlife", "confidence": 0.97},
+                                    ],
+                                    "wildlife_metadata": {
+                                        "species_common": "Bengal Tiger",
+                                        "species_scientific": "Panthera tigris",
+                                        "habitat": "Dry deciduous forest",
+                                    },
+                                    "objects_and_scenes": [
+                                        {"name": "Bengal Tiger", "confidence": 0.96},
+                                    ],
+                                    "keywords": ["Bengal Tiger", "Forest"],
+                                    "image_quality": {
+                                        "quality": "high",
+                                        "composition": "centered subject",
+                                        "clarity_score": 0.92,
+                                    },
+                                }
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    class GeminiResp:
+        status_code = 200
+        text = json.dumps(gemini_payload)
+
+        def json(self):
+            return gemini_payload
+
+    class GeminiClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, **kwargs):
+            assert "generativelanguage.googleapis.com" in url
+            return GeminiResp()
+
+    monkeypatch.setattr(settings, "AI_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-gemini-oauth-key")
+    monkeypatch.setattr(settings, "AI_MODEL", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-oauth-client-id")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "test-oauth-client-secret")
+
+    with patch("googleapiclient.discovery.build", return_value=mock_drive_service), patch(
+        "app.services.ai.vision_service.httpx.Client", GeminiClient
+    ):
+        res = client.post(
+            f"/api/ai/analyze/{media_id}",
+            headers=admin_headers,
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["ai_analysis_status"] == "completed"
+        assert data["ai_model"] == "gemini-2.5-flash"
+        assert data["species_common"] is None
+        assert data["ai_wildlife_metadata"]["wildlife_metadata"]["species_common"] == "Bengal Tiger"
+        assert "Bengal Tiger" in data["ai_suggested_tags"]

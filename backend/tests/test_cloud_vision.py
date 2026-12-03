@@ -515,3 +515,210 @@ def test_public_folder_background_indexing_and_job_tracking(
         assert st["files_added"] == 2
         assert st["files_skipped"] == 1
 
+
+def test_cloud_vision_403_reason_diagnostics_and_budget_release(
+    client, editor_headers, viewer_headers, monkeypatch
+):
+    """
+    Verifies two fixes from production Cloud Vision 403 troubleshooting:
+    1. Extracts exact Google error details reason tags (e.g. BILLING_DISABLED) into safe diagnostics.
+    2. Releases reserved monthly free-tier units when Google rejects a request (400/401/403/5xx).
+    """
+    monkeypatch.setattr(settings, "GOOGLE_CLOUD_VISION_API_KEY", "AIzaSyTestCloudVisionKey123456")
+    monkeypatch.setattr(settings, "CLOUD_VISION_ENABLED", True)
+    monkeypatch.setattr(settings, "CLOUD_VISION_ENABLE_LABELS", True)
+    monkeypatch.setattr(settings, "CLOUD_VISION_ENABLE_OBJECTS", True)
+    monkeypatch.setattr(settings, "CLOUD_VISION_MONTHLY_REQUEST_LIMIT", 900)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "AI_PROVIDER", "cloud_vision")
+
+    before_status = client.get("/api/ai/cloud-vision/status", headers=viewer_headers)
+    assert before_status.status_code == 200
+    baseline_units = before_status.json()["monthly_feature_units_used"]
+
+    media_id = _create_media(client, editor_headers, "cv-403-billing-01")
+    png_bytes = _make_png_bytes()
+
+    err_payload = {
+        "error": {
+            "code": 403,
+            "message": "This API method requires billing to be enabled.",
+            "status": "PERMISSION_DENIED",
+            "details": [
+                {
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "BILLING_DISABLED",
+                    "domain": "googleapis.com",
+                }
+            ],
+        }
+    }
+
+    class ForbiddenResp:
+        status_code = 403
+        text = json.dumps(err_payload)
+
+        def json(self):
+            return err_payload
+
+    class ForbiddenClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            return ForbiddenResp()
+
+    with patch("app.services.ai.vision_service.httpx.Client", ForbiddenClient):
+        res = client.post(
+            f"/api/ai/cloud-vision/analyze/{media_id}",
+            files={"file": ("IMG_015.webp", png_bytes, "image/png")},
+            headers=editor_headers,
+        )
+        assert res.status_code == 403
+        body = res.json()
+        assert body["error_code"] == "AI_PROVIDER_ERROR"
+        assert "BILLING_DISABLED" in body["message"]
+        assert "billing" in body["message"].lower()
+        assert "AIzaSy" not in body["message"]
+
+    # Media item records failed status and diagnostic message
+    media_check = client.get(f"/api/media/{media_id}", headers=viewer_headers)
+    assert media_check.status_code == 200
+    assert media_check.json()["ai_analysis_status"] == "failed"
+    assert "BILLING_DISABLED" in media_check.json()["ai_error_message"]
+
+    # Monthly Cloud Vision units must NOT be charged for rejected requests
+    after_status = client.get("/api/ai/cloud-vision/status", headers=viewer_headers)
+    assert after_status.status_code == 200
+    assert after_status.json()["monthly_feature_units_used"] == baseline_units
+
+
+def test_unified_analyze_falls_back_to_gemini_on_cloud_vision_403(
+    client, editor_headers, viewer_headers, monkeypatch
+):
+    """
+    Verifies POST /api/ai/analyze/{media_id} seamlessly falls back to Gemini when
+    Cloud Vision rejects the request (HTTP 403) and GEMINI_API_KEY is configured,
+    without consuming Cloud Vision monthly quota units.
+    """
+    monkeypatch.setattr(settings, "GOOGLE_CLOUD_VISION_API_KEY", "AIzaSyTestCloudVisionKey123456")
+    monkeypatch.setattr(settings, "CLOUD_VISION_ENABLED", True)
+    monkeypatch.setattr(settings, "CLOUD_VISION_MONTHLY_REQUEST_LIMIT", 900)
+    monkeypatch.setattr(settings, "AI_PROVIDER", "cloud_vision")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-gemini-fallback-key")
+    monkeypatch.setattr(settings, "AI_MODEL", "gemini-2.5-flash")
+
+    status_res = client.get("/api/ai/cloud-vision/status", headers=viewer_headers)
+    assert status_res.status_code == 200
+    st = status_res.json()
+    assert st["ai_provider"] == "cloud_vision"
+    assert st["ai_model"] == "gemini-2.5-flash"
+    assert st["gemini_configured"] is True
+    baseline_units = st["monthly_feature_units_used"]
+
+    media_id = _create_media(client, editor_headers, "cv-fallback-gemini-01")
+    png_bytes = _make_png_bytes()
+
+    vision_err_payload = {
+        "error": {
+            "code": 403,
+            "message": "Permission denied on the service.",
+            "details": [{"reason": "SERVICE_DISABLED"}],
+        }
+    }
+    gemini_ok_payload = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {
+                            "text": json.dumps(
+                                {
+                                    "description": "Asian elephant moving through Western Ghats forest edge.",
+                                    "uncertain": False,
+                                    "uncertainty_reason": None,
+                                    "categories": [
+                                        {"name": "Nature & Wildlife", "confidence": 0.95},
+                                        {"name": "Research Friendly", "confidence": 0.91},
+                                    ],
+                                    "wildlife_metadata": {
+                                        "species_common": "Asian Elephant",
+                                        "species_scientific": "Elephas maximus",
+                                        "habitat": "Tropical moist deciduous forest",
+                                    },
+                                    "objects_and_scenes": [
+                                        {"name": "Asian Elephant", "confidence": 0.94},
+                                        {"name": "Forest", "confidence": 0.89},
+                                    ],
+                                    "keywords": ["Asian Elephant", "Forest"],
+                                    "image_quality": {
+                                        "quality": "high",
+                                        "composition": "centered subject",
+                                        "clarity_score": 0.9,
+                                    },
+                                }
+                            )
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+
+    calls = {"vision": 0, "gemini": 0}
+
+    class MixedResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    class MixedClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, **kwargs):
+            if "vision.googleapis.com" in url:
+                calls["vision"] += 1
+                return MixedResp(403, vision_err_payload)
+            if "generativelanguage.googleapis.com" in url:
+                calls["gemini"] += 1
+                return MixedResp(200, gemini_ok_payload)
+            raise AssertionError(f"Unexpected URL called: {url}")
+
+    with patch("app.services.ai.vision_service.httpx.Client", MixedClient):
+        res = client.post(
+            f"/api/ai/analyze/{media_id}",
+            files={"file": ("elephant_field.png", png_bytes, "image/png")},
+            headers=editor_headers,
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["ai_analysis_status"] == "completed"
+        assert body["ai_model"] == "gemini-2.5-flash"
+        assert body["species_common"] is None
+        assert body["ai_wildlife_metadata"]["wildlife_metadata"]["species_common"] == "Asian Elephant"
+        assert "Asian Elephant" in body["ai_suggested_tags"]
+
+    assert calls["vision"] == 1
+    assert calls["gemini"] == 1
+
+    after_status = client.get("/api/ai/cloud-vision/status", headers=viewer_headers)
+    assert after_status.status_code == 200
+    assert after_status.json()["monthly_feature_units_used"] == baseline_units
+

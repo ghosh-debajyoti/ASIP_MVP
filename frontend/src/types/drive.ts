@@ -145,6 +145,9 @@ export interface CloudVisionStatus {
   monthly_request_limit: number
   remaining_budget: number
   month: string
+  ai_provider?: string
+  ai_model?: string | null
+  gemini_configured?: boolean
   success: boolean
 }
 

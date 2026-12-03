@@ -33,6 +33,16 @@ _CLOUD_VISION_BUDGET_LOCK = threading.Lock()
 
 class TaggingService:
     @staticmethod
+    def is_gemini_configured() -> bool:
+        raw = (settings.GEMINI_API_KEY or "").strip()
+        return bool(raw and len(raw) >= 16 and "YOUR_" not in raw)
+
+    @staticmethod
+    def is_cloud_vision_configured() -> bool:
+        raw = (settings.GOOGLE_CLOUD_VISION_API_KEY or "").strip()
+        return bool(settings.CLOUD_VISION_ENABLED and raw and len(raw) >= 16 and "YOUR_" not in raw)
+
+    @staticmethod
     def get_ai_provider():
         provider_name = (settings.AI_PROVIDER or "mock").strip().lower()
         if provider_name in ("vision", "gemini"):
@@ -135,6 +145,7 @@ class TaggingService:
         image_bytes: Optional[bytes] = None,
         mime_type: Optional[str] = None,
         force: bool = False,
+        provider_override: Optional[Any] = None,
     ) -> Dict[str, Any]:
         media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
         if not media:
@@ -147,8 +158,14 @@ class TaggingService:
             raise ValidationErrorException("AI analysis is restricted for this media asset due to usage rights policy.")
 
         # Validate provider configuration before doing any work (never silently fall back to mock)
-        provider = cls.get_ai_provider()
-        resolved_bytes = cls._resolve_image_bytes(media, image_bytes)
+        provider = provider_override if provider_override is not None else cls.get_ai_provider()
+        allow_drive = not isinstance(provider, MockAIProvider)
+        resolved_bytes = cls._resolve_image_bytes(
+            media,
+            image_bytes,
+            db=db,
+            allow_drive_api=allow_drive,
+        )
         image_hash = hashlib.sha256(resolved_bytes).hexdigest()
 
         # Cost & performance: avoid duplicate analysis of unchanged images
@@ -558,6 +575,9 @@ class TaggingService:
             "monthly_request_limit": limit,
             "remaining_budget": max(0, limit - units_used),
             "month": now.strftime("%Y-%m"),
+            "ai_provider": (settings.AI_PROVIDER or "mock").strip().lower(),
+            "ai_model": settings.AI_MODEL,
+            "gemini_configured": TaggingService.is_gemini_configured(),
             "success": True,
         }
 
@@ -697,8 +717,15 @@ class TaggingService:
                 },
             )
         except (AIProviderError, AIProviderConfigurationError, CWSException) as exc:
-            # Release reserved units only if request failed before reaching Google (e.g., local config/connect error)
-            if getattr(exc, "status_code", 500) in (503, 504):
+            # Release reserved units whenever Google rejected/aborted the request without processing
+            if isinstance(exc, AIProviderConfigurationError) or getattr(exc, "status_code", 500) in (
+                400,
+                401,
+                403,
+                502,
+                503,
+                504,
+            ):
                 reservation.details = f"units=0 status=aborted features={','.join(features_used)}"
             else:
                 reservation.details = f"units={len(features)} status=failed features={','.join(features_used)}"
@@ -782,6 +809,140 @@ class TaggingService:
         return MediaService.serialize_media_item(media)
 
     @classmethod
+    def trigger_preferred_ai_analysis(
+        cls,
+        db: Session,
+        media_id: str,
+        user: User,
+        image_bytes: Optional[bytes] = None,
+        mime_type: Optional[str] = None,
+        force: bool = False,
+        enable_labels: Optional[bool] = None,
+        enable_objects: Optional[bool] = None,
+        enable_properties: Optional[bool] = None,
+        enable_ocr: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """
+        Smart AI vision router preserving existing Cloud Vision behavior while supporting Gemini:
+        - When AI_PROVIDER is explicitly 'gemini' or 'vision', runs VisionAPIService (Gemini).
+        - Otherwise tries Google Cloud Vision v1 when configured & enabled; if Cloud Vision
+          returns a permission/billing/config error (401/403/503) AND GEMINI_API_KEY is configured,
+          falls back seamlessly to VisionAPIService (Gemini).
+        """
+        provider_setting = (settings.AI_PROVIDER or "mock").strip().lower()
+        gemini_ready = cls.is_gemini_configured()
+        cloud_vision_ready = cls.is_cloud_vision_configured()
+
+        if provider_setting in ("gemini", "vision"):
+            return cls.trigger_ai_tagging(
+                db=db,
+                media_id=media_id,
+                user=user,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                force=force,
+                provider_override=VisionAPIService(),
+            )
+
+        if cloud_vision_ready:
+            try:
+                return cls.trigger_cloud_vision_analysis(
+                    db=db,
+                    media_id=media_id,
+                    user=user,
+                    image_bytes=image_bytes,
+                    mime_type=mime_type,
+                    force=force,
+                    enable_labels=enable_labels,
+                    enable_objects=enable_objects,
+                    enable_properties=enable_properties,
+                    enable_ocr=enable_ocr,
+                )
+            except (AIProviderConfigurationError, AIProviderError) as exc:
+                status_code = getattr(exc, "status_code", 500)
+                if gemini_ready and (
+                    isinstance(exc, AIProviderConfigurationError) or status_code in (401, 403, 503)
+                ):
+                    logger.warning(
+                        "Cloud Vision unavailable for media %s (status=%s); falling back to Gemini Vision.",
+                        media_id,
+                        status_code,
+                    )
+                    return cls.trigger_ai_tagging(
+                        db=db,
+                        media_id=media_id,
+                        user=user,
+                        image_bytes=image_bytes,
+                        mime_type=mime_type,
+                        force=True,
+                        provider_override=VisionAPIService(),
+                    )
+                raise
+
+        if gemini_ready:
+            return cls.trigger_ai_tagging(
+                db=db,
+                media_id=media_id,
+                user=user,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                force=force,
+                provider_override=VisionAPIService(),
+            )
+
+        if settings.CLOUD_VISION_ENABLED:
+            return cls.trigger_cloud_vision_analysis(
+                db=db,
+                media_id=media_id,
+                user=user,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                force=force,
+                enable_labels=enable_labels,
+                enable_objects=enable_objects,
+                enable_properties=enable_properties,
+                enable_ocr=enable_ocr,
+            )
+
+        return cls.trigger_ai_tagging(
+            db=db,
+            media_id=media_id,
+            user=user,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            force=force,
+        )
+
+    @classmethod
+    def _run_background_analysis(
+        cls,
+        runner: Callable[..., Dict[str, Any]],
+        media_id: str,
+        user_id: str,
+        session_factory: Callable[[], Session] = SessionLocal,
+        **kwargs: Any,
+    ) -> None:
+        db = session_factory()
+        try:
+            user = db.query(User).filter(User.id == user_id).first()
+            if not user:
+                logger.warning("Background AI analysis skipped: user %s not found.", user_id)
+                return
+            runner(db=db, media_id=media_id, user=user, **kwargs)
+        except Exception as exc:
+            logger.warning("Background AI analysis failed for media %s: %s", media_id, exc)
+            try:
+                media = db.query(Media).filter(Media.id == media_id).first()
+                if media and media.ai_analysis_status == "processing":
+                    media.ai_analysis_status = "failed"
+                    media.ai_error_message = getattr(exc, "message", str(exc))[:500]
+                    db.commit()
+            except Exception:
+                db.rollback()
+        finally:
+            db.close()
+
+    @classmethod
     def run_cloud_vision_background_task(
         cls,
         media_id: str,
@@ -795,34 +956,46 @@ class TaggingService:
         enable_ocr: Optional[bool] = None,
         session_factory: Callable[[], Session] = SessionLocal,
     ) -> None:
-        """Executes Cloud Vision analysis asynchronously via FastAPI BackgroundTasks."""
-        db = session_factory()
-        try:
-            user = db.query(User).filter(User.id == user_id).first()
-            if not user:
-                logger.warning("Background Cloud Vision skipped: user %s not found.", user_id)
-                return
-            cls.trigger_cloud_vision_analysis(
-                db=db,
-                media_id=media_id,
-                user=user,
-                image_bytes=image_bytes,
-                mime_type=mime_type,
-                force=force,
-                enable_labels=enable_labels,
-                enable_objects=enable_objects,
-                enable_properties=enable_properties,
-                enable_ocr=enable_ocr,
-            )
-        except Exception as exc:
-            logger.warning("Background Cloud Vision failed for media %s: %s", media_id, exc)
-            try:
-                media = db.query(Media).filter(Media.id == media_id).first()
-                if media and media.ai_analysis_status == "processing":
-                    media.ai_analysis_status = "failed"
-                    media.ai_error_message = getattr(exc, "message", str(exc))[:500]
-                    db.commit()
-            except Exception:
-                db.rollback()
-        finally:
-            db.close()
+        """Executes Cloud Vision (or configured Gemini fallback) asynchronously via BackgroundTasks."""
+        cls._run_background_analysis(
+            cls.trigger_preferred_ai_analysis,
+            media_id=media_id,
+            user_id=user_id,
+            session_factory=session_factory,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            force=force,
+            enable_labels=enable_labels,
+            enable_objects=enable_objects,
+            enable_properties=enable_properties,
+            enable_ocr=enable_ocr,
+        )
+
+    @classmethod
+    def run_preferred_ai_background_task(
+        cls,
+        media_id: str,
+        user_id: str,
+        image_bytes: Optional[bytes] = None,
+        mime_type: Optional[str] = None,
+        force: bool = False,
+        enable_labels: Optional[bool] = None,
+        enable_objects: Optional[bool] = None,
+        enable_properties: Optional[bool] = None,
+        enable_ocr: Optional[bool] = None,
+        session_factory: Callable[[], Session] = SessionLocal,
+    ) -> None:
+        """Executes preferred AI vision analysis asynchronously via FastAPI BackgroundTasks."""
+        cls._run_background_analysis(
+            cls.trigger_preferred_ai_analysis,
+            media_id=media_id,
+            user_id=user_id,
+            session_factory=session_factory,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            force=force,
+            enable_labels=enable_labels,
+            enable_objects=enable_objects,
+            enable_properties=enable_properties,
+            enable_ocr=enable_ocr,
+        )

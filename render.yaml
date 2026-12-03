@@ -28,6 +28,12 @@ services:
         generateValue: true
       - key: GOOGLE_CLOUD_VISION_API_KEY
         sync: false
+      - key: AI_PROVIDER
+        value: cloud_vision
+      - key: AI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
       - key: GOOGLE_DRIVE_API_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID

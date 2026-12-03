@@ -138,6 +138,78 @@ def get_cloud_vision_status(
 
 
 @router.post(
+    "/analyze/{media_id}",
+    response_model=Union[MediaItemResponse, CloudVisionBackgroundQueuedResponse],
+)
+async def analyze_media_auto(
+    media_id: str,
+    background_tasks: BackgroundTasks,
+    background: bool = Query(False),
+    force: bool = Query(False),
+    enable_labels: Optional[bool] = Query(None),
+    enable_objects: Optional[bool] = Query(None),
+    enable_properties: Optional[bool] = Query(None),
+    enable_ocr: Optional[bool] = Query(None),
+    file: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
+):
+    """
+    Runs AI image analysis using the active backend configuration:
+    - Uses Gemini multimodal when AI_PROVIDER=gemini/vision, OR
+    - Uses Cloud Vision API v1 with automatic fallback to Gemini if configured.
+    """
+    image_bytes = await file.read() if file is not None else None
+    mime_type = file.content_type if file is not None else None
+
+    if background:
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media item", identifier=media_id)
+        MediaService.ensure_media_access(media, current_user)
+        media.ai_analysis_status = "processing"
+        media.ai_error_message = None
+        db.commit()
+
+        session_factory = db.get_bind()
+        from sqlalchemy.orm import sessionmaker
+
+        bound_factory = sessionmaker(autocommit=False, autoflush=False, bind=session_factory)
+        background_tasks.add_task(
+            TaggingService.run_preferred_ai_background_task,
+            media_id=media_id,
+            user_id=current_user.id,
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            force=force,
+            enable_labels=enable_labels,
+            enable_objects=enable_objects,
+            enable_properties=enable_properties,
+            enable_ocr=enable_ocr,
+            session_factory=bound_factory,
+        )
+        return CloudVisionBackgroundQueuedResponse(
+            queued=True,
+            media_id=media_id,
+            status="processing",
+            message="AI image analysis queued for background processing.",
+        )
+
+    return TaggingService.trigger_preferred_ai_analysis(
+        db=db,
+        media_id=media_id,
+        user=current_user,
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        force=force,
+        enable_labels=enable_labels,
+        enable_objects=enable_objects,
+        enable_properties=enable_properties,
+        enable_ocr=enable_ocr,
+    )
+
+
+@router.post(
     "/cloud-vision/analyze/{media_id}",
     response_model=Union[MediaItemResponse, CloudVisionBackgroundQueuedResponse],
 )
