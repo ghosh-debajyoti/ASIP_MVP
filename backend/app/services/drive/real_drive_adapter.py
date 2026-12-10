@@ -27,7 +27,7 @@ SUPPORTED_IMAGE_MIME_TYPES: List[str] = [
 
 DRIVE_FILE_FIELDS = (
     "id, name, mimeType, webViewLink, thumbnailLink, iconLink, "
-    "size, createdTime, modifiedTime, parents"
+    "size, createdTime, modifiedTime, parents, trashed"
 )
 
 _DRIVE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,128}$")
@@ -253,6 +253,7 @@ class RealGoogleDriveAdapter(BaseDriveAdapter):
             "createdTime": f.get("createdTime"),
             "modifiedTime": f.get("modifiedTime"),
             "parent_id": f.get("parents", [None])[0] if f.get("parents") else None,
+            "trashed": bool(f.get("trashed", False)),
         }
 
     @staticmethod

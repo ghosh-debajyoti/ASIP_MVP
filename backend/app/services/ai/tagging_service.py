@@ -242,6 +242,9 @@ class TaggingService:
                 "uncertainty_reason": analysis.get("uncertainty_reason"),
             }
             media.review_status = "pending"
+            media.external_use_status = "not_approved"
+            media.external_use_approved_by = None
+            media.external_use_approved_at = None
             media.updated_at = now
 
             # Log activity
@@ -793,6 +796,9 @@ class TaggingService:
             )
             media.ai_wildlife_metadata = existing_meta
             media.review_status = "pending"
+            media.external_use_status = "not_approved"
+            media.external_use_approved_by = None
+            media.external_use_approved_at = None
             media.updated_at = now
 
             # Update persistent monthly API usage record

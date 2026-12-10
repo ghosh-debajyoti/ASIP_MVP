@@ -4,6 +4,7 @@ import {
   MediaFilterParams,
   MediaType,
   ReviewStatus,
+  UsageRightsStatus,
   CLASSIFICATION_CATEGORIES,
 } from '../../types/media'
 
@@ -29,6 +30,7 @@ export const MediaFilters: React.FC<MediaFiltersProps> = ({
       (filters.category && filters.category !== 'all') ||
       (filters.mediaType && filters.mediaType !== 'all') ||
       (filters.reviewStatus && filters.reviewStatus !== 'all') ||
+      (filters.usageRights && filters.usageRights !== 'all') ||
       filters.dateFrom ||
       filters.dateTo
   )
@@ -101,7 +103,7 @@ export const MediaFilters: React.FC<MediaFiltersProps> = ({
       </div>
 
       {/* Category, Date & Status Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-3 border-t border-slate-100">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 pt-3 border-t border-slate-100">
         <select
           aria-label="Filter by AI category"
           value={filters.category || 'all'}
@@ -138,6 +140,22 @@ export const MediaFilters: React.FC<MediaFiltersProps> = ({
           <option value="all">Review: All</option>
           <option value="verified">Verified</option>
           <option value="pending">Pending Review</option>
+        </select>
+
+        <select
+          aria-label="Filter by usage rights status"
+          value={filters.usageRights || 'all'}
+          onChange={e =>
+            onFilterChange({ usageRights: e.target.value as UsageRightsStatus | 'all', page: 1 })
+          }
+          className="text-xs rounded-xl border border-slate-200 px-2.5 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-cws-navy/20"
+        >
+          <option value="all">Rights: All</option>
+          <option value="cleared">Cleared</option>
+          <option value="pending_verification">Pending Verification</option>
+          <option value="unclear">Unclear</option>
+          <option value="unknown">Unknown</option>
+          <option value="restricted">Restricted</option>
         </select>
 
         <input

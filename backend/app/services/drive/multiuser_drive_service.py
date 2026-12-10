@@ -759,6 +759,10 @@ class MultiUserDriveService:
                 skipped_items.append({"file_id": fid, "reason": "File not found or access denied in Google Drive"})
                 continue
 
+            if f_meta.get("trashed"):
+                skipped_items.append({"file_id": fid, "reason": "File is in Google Drive Trash and cannot be imported"})
+                continue
+
             if f_meta.get("is_folder"):
                 skipped_items.append({"file_id": fid, "reason": "Folder cannot be imported directly as media"})
                 continue
@@ -796,16 +800,20 @@ class MultiUserDriveService:
 
             new_id = str(uuid.uuid4())
             thumb = f_meta.get("thumbnailLink") or ""
+            drive_url = f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view"
+            parent_folder_id = f_meta.get("parent_id") or (target_folder_id if target_folder_id and target_folder_id != "root" else None)
             new_media = Media(
                 id=new_id,
                 drive_file_id=fid,
+                source_provider="google_drive",
+                parent_folder_id=parent_folder_id,
                 owner_user_id=user.id,
                 drive_connection_id=conn.id,
                 is_shared=share_to_cws,
                 file_name=fname,
                 mime_type=mime,
                 media_type=media_type,
-                drive_url=f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view",
+                drive_url=drive_url,
                 thumbnail_url=thumb,
                 preview_url=f_meta.get("thumbnailLink"),
                 file_size_bytes=size_bytes,
@@ -815,7 +823,7 @@ class MultiUserDriveService:
                 photographer=photographer.strip() if photographer and photographer.strip() else user.full_name,
                 programme=programme.strip() if programme and programme.strip() else (None if is_live_adapter else "Species Monitoring"),
                 keywords=[k.strip() for k in [species_common, location, programme] if k and k.strip()],
-                usage_rights_status="unknown" if is_live_adapter else "known",
+                usage_rights_status="unknown",
                 review_status="pending",
                 ai_analysis_status="processing" if should_analyze else "not_analyzed",
                 source_created_at=_parse_iso_datetime(f_meta.get("createdTime")),
@@ -827,6 +835,9 @@ class MultiUserDriveService:
             imported_items.append({
                 "id": new_id,
                 "drive_file_id": fid,
+                "source_provider": "google_drive",
+                "parent_folder_id": parent_folder_id,
+                "drive_url": drive_url,
                 "file_name": fname,
                 "mime_type": mime,
                 "media_type": media_type,
@@ -1056,6 +1067,10 @@ class MultiUserDriveService:
                 skipped_items.append({"file_id": fid, "reason": "File not found or inaccessible in Google Drive"})
                 continue
 
+            if f_meta.get("trashed"):
+                skipped_items.append({"file_id": fid, "reason": "File is in Google Drive Trash and cannot be imported"})
+                continue
+
             if f_meta.get("is_folder"):
                 skipped_items.append({"file_id": fid, "reason": "Folders cannot be imported directly as media"})
                 continue
@@ -1080,16 +1095,20 @@ class MultiUserDriveService:
 
             fname = f_meta.get("name") or f"DRIVE_FILE_{fid}"
             new_id = str(uuid.uuid4())
+            drive_url = f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view"
+            parent_folder_id = f_meta.get("parent_id")
             new_media = Media(
                 id=new_id,
                 drive_file_id=fid,
+                source_provider="google_drive",
+                parent_folder_id=parent_folder_id,
                 owner_user_id=user.id,
                 drive_connection_id=None,
                 is_shared=share_to_cws,
                 file_name=fname,
                 mime_type=mime,
                 media_type="image",
-                drive_url=f_meta.get("webViewLink") or f"https://drive.google.com/file/d/{fid}/view",
+                drive_url=drive_url,
                 thumbnail_url=f_meta.get("thumbnailLink") or "",
                 preview_url=f_meta.get("thumbnailLink"),
                 file_size_bytes=size_bytes,
@@ -1112,6 +1131,9 @@ class MultiUserDriveService:
                 {
                     "id": new_id,
                     "drive_file_id": fid,
+                    "source_provider": "google_drive",
+                    "parent_folder_id": parent_folder_id,
+                    "drive_url": drive_url,
                     "file_name": fname,
                     "mime_type": mime,
                     "media_type": "image",
@@ -1320,7 +1342,7 @@ class MultiUserDriveService:
 
                 for f_meta in batch:
                     fid = f_meta.get("id")
-                    if not fid or f_meta.get("is_folder"):
+                    if not fid or f_meta.get("is_folder") or f_meta.get("trashed"):
                         continue
                     if fid in existing_ids:
                         files_skipped += 1
@@ -1345,6 +1367,8 @@ class MultiUserDriveService:
                         Media(
                             id=new_id,
                             drive_file_id=fid,
+                            source_provider="google_drive",
+                            parent_folder_id=f_meta.get("parent_id") or (folder_id if folder_id and folder_id != "root" else None),
                             owner_user_id=user.id,
                             drive_connection_id=drive_connection_id,
                             is_shared=share_to_cws,

@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import app.main as app_main
 from app.core.config import settings
 from app.database.base import Base
 from app.database.session import get_db
@@ -65,6 +66,8 @@ def configure_firebase_test_env(monkeypatch):
     monkeypatch.setattr(settings, "FIREBASE_PROJECT_ID", "cws-smart-archive-67bb9")
     monkeypatch.setattr(settings, "FIREBASE_CHECK_REVOKED", False)
     monkeypatch.setattr(settings, "FIREBASE_REQUIRE_VERIFIED_EMAIL", True)
+    monkeypatch.setattr(settings, "SEED_INITIAL_DATA", False)
+    monkeypatch.setattr(app_main, "engine", engine)
     with patch("app.core.firebase.firebase_auth.verify_id_token", side_effect=_mock_verify_id_token):
         yield
 

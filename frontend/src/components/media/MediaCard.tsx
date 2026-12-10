@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MediaItem } from '../../types/media'
+import { getOriginalDriveSource } from '../../utils/driveSource'
+import { getRightsDisplayMeta } from '../../utils/rights'
 import { Badge } from '../ui/Badge'
 import {
   Video,
@@ -12,6 +14,7 @@ import {
   CheckCircle2,
   Clock,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react'
 
 interface MediaCardProps {
@@ -29,6 +32,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   const isVideo = item.media_type === 'video'
   const aiDescription = item.ai_wildlife_metadata?.description || item.description
   const categories = item.ai_categories || []
+  const originalSource = getOriginalDriveSource(item)
+  const rightsMeta = getRightsDisplayMeta(item.usage_rights_status)
 
   const Thumbnail = (
     <div className="relative w-full h-full bg-slate-100 flex items-center justify-center overflow-hidden">
@@ -89,7 +94,10 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+        <div className="flex items-center gap-2 self-end sm:self-center shrink-0 flex-wrap justify-end">
+          <Badge variant={rightsMeta.badgeVariant} size="sm">
+            {rightsMeta.shortLabel}
+          </Badge>
           <Badge
             variant={
               item.ai_analysis_status === 'completed'
@@ -124,6 +132,25 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             >
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
+          )}
+          {originalSource.available && originalSource.url ? (
+            <a
+              href={originalSource.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open Original in Google Drive"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-cws-navy px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Open Original</span>
+            </a>
+          ) : (
+            <span
+              title={originalSource.reason || 'Original Drive file unavailable'}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 cursor-not-allowed"
+            >
+              Unavailable
+            </span>
           )}
           <Link
             to={`/media/${item.id}`}
@@ -219,30 +246,57 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <Badge
-              variant={
-                item.ai_analysis_status === 'completed'
-                  ? 'success'
-                  : item.ai_analysis_status === 'processing'
-                  ? 'info'
-                  : item.ai_analysis_status === 'failed'
-                  ? 'danger'
-                  : item.ai_analysis_status === 'uncertain'
-                  ? 'warning'
-                  : 'neutral'
-              }
-              size="sm"
-            >
-              AI: {item.ai_analysis_status.replace('_', ' ')}
-            </Badge>
+            <div className="flex items-center gap-1 flex-wrap">
+              <Badge
+                variant={
+                  item.ai_analysis_status === 'completed'
+                    ? 'success'
+                    : item.ai_analysis_status === 'processing'
+                    ? 'info'
+                    : item.ai_analysis_status === 'failed'
+                    ? 'danger'
+                    : item.ai_analysis_status === 'uncertain'
+                    ? 'warning'
+                    : 'neutral'
+                }
+                size="sm"
+              >
+                AI: {item.ai_analysis_status.replace('_', ' ')}
+              </Badge>
+              <Badge variant={rightsMeta.badgeVariant} size="sm">
+                {rightsMeta.label}
+              </Badge>
+            </div>
 
-            <Link
-              to={`/media/${item.id}`}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-800 hover:text-cws-navy bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>Details</span>
-            </Link>
+            <div className="flex items-center gap-1.5">
+              {originalSource.available && originalSource.url ? (
+                <a
+                  href={originalSource.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open Original in Google Drive"
+                  aria-label="Open Original in Google Drive"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-cws-navy bg-white hover:bg-slate-50 p-1.5 rounded-lg border border-slate-200 transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              ) : (
+                <span
+                  title={originalSource.reason || 'Original Drive link unavailable'}
+                  className="inline-flex items-center text-[10px] font-medium text-slate-400 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 cursor-not-allowed"
+                >
+                  No source
+                </span>
+              )}
+
+              <Link
+                to={`/media/${item.id}`}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-800 hover:text-cws-navy bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Details</span>
+              </Link>
+            </div>
           </div>
         </div>
       </div>

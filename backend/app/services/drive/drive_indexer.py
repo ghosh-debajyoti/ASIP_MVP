@@ -115,6 +115,8 @@ class DriveIndexerService:
                     # New media item discovered from Drive
                     new_media = Media(
                         drive_file_id=file_id,
+                        source_provider="google_drive",
+                        parent_folder_id=file_item.get("parent_id"),
                         file_name=file_item.get("name", f"DRIVE_FILE_{file_id}"),
                         mime_type=mime_type,
                         media_type=media_type,

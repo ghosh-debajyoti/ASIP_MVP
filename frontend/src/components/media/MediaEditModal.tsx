@@ -5,7 +5,9 @@ import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { Button } from '../ui/Button'
 import { useToast } from '../../context/ToastContext'
+import { useAuth } from '../../context/AuthContext'
 import { mediaService } from '../../services/media.service'
+import { normalizeRightsStatus } from '../../utils/rights'
 
 interface MediaEditModalProps {
   media: MediaItem
@@ -21,7 +23,15 @@ export const MediaEditModal: React.FC<MediaEditModalProps> = ({
   onSuccess,
 }) => {
   const { showToast } = useToast()
+  const { permissions, user } = useAuth()
   const [loading, setLoading] = useState(false)
+
+  const canVerifyRights = Boolean(
+    permissions.canVerifyRights || user?.role === 'admin' || user?.role === 'reviewer'
+  )
+  const currentRights = normalizeRightsStatus(media.usage_rights_status)
+  const rightsLockedForNonReviewer =
+    !canVerifyRights && (currentRights === 'restricted' || currentRights === 'cleared')
 
   const [formData, setFormData] = useState({
     species_common: media.species_common || '',
@@ -31,17 +41,33 @@ export const MediaEditModal: React.FC<MediaEditModalProps> = ({
     photographer: media.photographer || '',
     programme: media.programme || '',
     description: media.description || '',
-    usage_rights_status: media.usage_rights_status as UsageRightsStatus,
+    usage_rights_status: currentRights as UsageRightsStatus,
+    copyright_holder: media.copyright_holder || '',
     usage_license: media.usage_license || '',
+    usage_restrictions: media.usage_restrictions || '',
     credit_requirements: media.credit_requirements || '',
     consent_status: media.consent_status || '',
+    rights_source: media.rights_source || '',
+    rights_notes: media.rights_notes || '',
+    rights_change_reason: '',
   })
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
     try {
-      const updated = await mediaService.updateMedia(media.id, formData)
+      const payload = rightsLockedForNonReviewer
+        ? {
+            species_common: formData.species_common,
+            species_scientific: formData.species_scientific,
+            location: formData.location,
+            capture_date: formData.capture_date,
+            photographer: formData.photographer,
+            programme: formData.programme,
+            description: formData.description,
+          }
+        : formData
+      const updated = await mediaService.updateMedia(media.id, payload)
       showToast({
         type: 'success',
         title: 'Metadata Updated',
@@ -131,31 +157,98 @@ export const MediaEditModal: React.FC<MediaEditModalProps> = ({
           <h4 className="text-xs font-bold text-cws-navy uppercase tracking-wider">
             Usage Rights & Permissions
           </h4>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select
-              label="Usage Rights Status"
-              value={formData.usage_rights_status}
-              onChange={e => setFormData({ ...formData, usage_rights_status: e.target.value as UsageRightsStatus })}
-              options={[
-                { value: 'known', label: 'Known Rights' },
-                { value: 'unknown', label: 'Unknown / Unverified' },
-                { value: 'restricted', label: 'Restricted (Internal Only)' },
-              ]}
-            />
-            <Input
-              label="License Reference"
-              value={formData.usage_license}
-              onChange={e => setFormData({ ...formData, usage_license: e.target.value })}
-              placeholder="e.g. CC-BY-NC 4.0 CWS Archive"
-            />
-          </div>
 
-          <Input
-            label="Attribution / Credit Requirements"
-            value={formData.credit_requirements}
-            onChange={e => setFormData({ ...formData, credit_requirements: e.target.value })}
-            placeholder="e.g. Credit: Centre for Wildlife Studies / Dr. K. Ranganathan"
-          />
+          {rightsLockedForNonReviewer ? (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+              Protected usage rights on <strong className="capitalize">{currentRights}</strong> media can only be modified or verified by an authorized Reviewer or Admin. Descriptive metadata above can still be updated.
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Select
+                  label="Usage Rights Status"
+                  value={formData.usage_rights_status}
+                  onChange={e =>
+                    setFormData({ ...formData, usage_rights_status: e.target.value as UsageRightsStatus })
+                  }
+                  options={
+                    canVerifyRights
+                      ? [
+                          { value: 'unknown', label: 'Unknown (External Blocked)' },
+                          { value: 'pending_verification', label: 'Pending Verification (External Blocked)' },
+                          { value: 'unclear', label: 'Unclear / Conflicting (External Blocked)' },
+                          { value: 'restricted', label: 'Restricted (Internal Only)' },
+                          { value: 'cleared', label: 'Cleared (Verified for Review)' },
+                        ]
+                      : [
+                          { value: 'unknown', label: 'Unknown (External Blocked)' },
+                          { value: 'pending_verification', label: 'Pending Verification (Submit for Review)' },
+                          { value: 'unclear', label: 'Unclear / Conflicting (External Blocked)' },
+                          { value: 'restricted', label: 'Restricted (Internal Only)' },
+                        ]
+                  }
+                />
+                <Input
+                  label="Copyright Holder"
+                  value={formData.copyright_holder}
+                  onChange={e => setFormData({ ...formData, copyright_holder: e.target.value })}
+                  placeholder="e.g. Centre for Wildlife Studies (CWS)"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="License Type / Reference"
+                  value={formData.usage_license}
+                  onChange={e => setFormData({ ...formData, usage_license: e.target.value })}
+                  placeholder="e.g. CC-BY-NC 4.0 CWS Archive"
+                />
+                <Input
+                  label="Source of Rights Information"
+                  value={formData.rights_source}
+                  onChange={e => setFormData({ ...formData, rights_source: e.target.value })}
+                  placeholder="e.g. Signed donor release form #2025-14"
+                />
+              </div>
+
+              <Input
+                label="Attribution / Credit Requirements"
+                value={formData.credit_requirements}
+                onChange={e => setFormData({ ...formData, credit_requirements: e.target.value })}
+                placeholder="e.g. Credit: Centre for Wildlife Studies / Dr. K. Ranganathan"
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Usage Restrictions"
+                  value={formData.usage_restrictions}
+                  onChange={e => setFormData({ ...formData, usage_restrictions: e.target.value })}
+                  placeholder="e.g. No commercial distribution; no GPS disclosure"
+                />
+                <Input
+                  label="Consent Status"
+                  value={formData.consent_status}
+                  onChange={e => setFormData({ ...formData, consent_status: e.target.value })}
+                  placeholder="e.g. Research outreach only"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Rights Notes"
+                  value={formData.rights_notes}
+                  onChange={e => setFormData({ ...formData, rights_notes: e.target.value })}
+                  placeholder="Context or verification notes"
+                />
+                <Input
+                  label="Audit Reason for Rights Change"
+                  value={formData.rights_change_reason}
+                  onChange={e => setFormData({ ...formData, rights_change_reason: e.target.value })}
+                  placeholder="Optional reason logged in audit trail"
+                />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-3 border-t border-cws-borderSubtle">

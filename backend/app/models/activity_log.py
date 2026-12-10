@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Text, DateTime, Index
+from sqlalchemy import Column, String, Text, DateTime, Index, JSON
 from app.database.base import Base
 
 
@@ -25,6 +25,7 @@ class ActivityLog(Base):
     entity_id = Column(String(64), index=True, nullable=False)
     entity_title = Column(String(255), nullable=False)
     details = Column(Text, nullable=True)
+    audit_metadata = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
 
     __table_args__ = (

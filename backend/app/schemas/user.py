@@ -69,6 +69,8 @@ class UserStatusUpdateRequest(BaseModel):
 class UserPermissionsSchema(BaseModel):
     canEditMetadata: bool
     canReviewTags: bool
+    canVerifyRights: bool = False
+    canApproveExternalUse: bool = False
     canAddFacts: bool
     canApproveFacts: bool
     canSyncDrive: bool

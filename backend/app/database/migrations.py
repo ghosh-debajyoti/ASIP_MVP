@@ -44,6 +44,41 @@ def run_schema_migrations(engine: Engine):
                         conn.exec_driver_sql("ALTER TABLE media ADD COLUMN drive_connection_id VARCHAR(64)")
                     if "is_shared" not in media_cols:
                         conn.exec_driver_sql("ALTER TABLE media ADD COLUMN is_shared BOOLEAN DEFAULT 0")
+                    if "source_provider" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN source_provider VARCHAR(64) DEFAULT 'google_drive'")
+                    if "parent_folder_id" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN parent_folder_id VARCHAR(255)")
+                    if "copyright_holder" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN copyright_holder VARCHAR(255)")
+                    if "usage_restrictions" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN usage_restrictions TEXT")
+                    if "rights_source" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN rights_source VARCHAR(512)")
+                    if "rights_notes" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN rights_notes TEXT")
+                    if "rights_verified_by" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN rights_verified_by VARCHAR(255)")
+                    if "rights_verified_by_id" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN rights_verified_by_id VARCHAR(64)")
+                    if "rights_verified_at" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN rights_verified_at TIMESTAMP")
+                    if "external_use_status" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN external_use_status VARCHAR(32) DEFAULT 'not_approved'")
+                    if "external_use_approved_by" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN external_use_approved_by VARCHAR(255)")
+                    if "external_use_approved_at" not in media_cols:
+                        conn.exec_driver_sql("ALTER TABLE media ADD COLUMN external_use_approved_at TIMESTAMP")
+                    conn.exec_driver_sql(
+                        "CREATE INDEX IF NOT EXISTS ix_media_parent_folder_id ON media (parent_folder_id)"
+                    )
+                    conn.exec_driver_sql(
+                        "CREATE INDEX IF NOT EXISTS ix_media_external_use_status ON media (external_use_status)"
+                    )
+
+                res_act = conn.exec_driver_sql("PRAGMA table_info(activity_logs)").fetchall()
+                act_cols = {row[1] for row in res_act}
+                if act_cols and "audit_metadata" not in act_cols:
+                    conn.exec_driver_sql("ALTER TABLE activity_logs ADD COLUMN audit_metadata JSON")
 
                 conn.commit()
 
@@ -60,6 +95,21 @@ def run_schema_migrations(engine: Engine):
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS owner_user_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS drive_connection_id VARCHAR(64)")
                 conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS is_shared BOOLEAN DEFAULT FALSE")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS source_provider VARCHAR(64) DEFAULT 'google_drive'")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS parent_folder_id VARCHAR(255)")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS copyright_holder VARCHAR(255)")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS usage_restrictions TEXT")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS rights_source VARCHAR(512)")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS rights_notes TEXT")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS rights_verified_by VARCHAR(255)")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS rights_verified_by_id VARCHAR(64)")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS rights_verified_at TIMESTAMP WITH TIME ZONE")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS external_use_status VARCHAR(32) DEFAULT 'not_approved'")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS external_use_approved_by VARCHAR(255)")
+                conn.exec_driver_sql("ALTER TABLE media ADD COLUMN IF NOT EXISTS external_use_approved_at TIMESTAMP WITH TIME ZONE")
+                conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_media_parent_folder_id ON media (parent_folder_id)")
+                conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_media_external_use_status ON media (external_use_status)")
+                conn.exec_driver_sql("ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS audit_metadata JSONB")
                 conn.commit()
         except Exception as e:
             logger.warning(f"Schema migration notice (harmless if fresh database): {e}")

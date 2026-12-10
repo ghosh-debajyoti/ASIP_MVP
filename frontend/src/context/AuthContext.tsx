@@ -24,6 +24,8 @@ import { authService } from '../services/auth.service'
 const EMPTY_PERMISSIONS: UserPermissions = {
   canEditMetadata: false,
   canReviewTags: false,
+  canVerifyRights: false,
+  canApproveExternalUse: false,
   canAddFacts: false,
   canApproveFacts: false,
   canSyncDrive: false,

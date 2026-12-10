@@ -137,6 +137,21 @@ def get_cloud_vision_status(
     return TaggingService.get_cloud_vision_usage(db)
 
 
+def _prepare_ai_background_job(db: Session, media_id: str, user: User) -> None:
+    """Validates access and rights policy before setting status='processing' for background AI jobs."""
+    from app.core.exceptions import ValidationErrorException
+
+    media = db.query(Media).filter(Media.id == media_id).first()
+    if not media:
+        raise NotFoundException(resource="Media item", identifier=media_id)
+    MediaService.ensure_media_access(media, user)
+    if media.usage_rights_status == "restricted":
+        raise ValidationErrorException("AI analysis is restricted for this media asset due to usage rights policy.")
+    media.ai_analysis_status = "processing"
+    media.ai_error_message = None
+    db.commit()
+
+
 @router.post(
     "/analyze/{media_id}",
     response_model=Union[MediaItemResponse, CloudVisionBackgroundQueuedResponse],
@@ -163,13 +178,7 @@ async def analyze_media_auto(
     mime_type = file.content_type if file is not None else None
 
     if background:
-        media = db.query(Media).filter(Media.id == media_id).first()
-        if not media:
-            raise NotFoundException(resource="Media item", identifier=media_id)
-        MediaService.ensure_media_access(media, current_user)
-        media.ai_analysis_status = "processing"
-        media.ai_error_message = None
-        db.commit()
+        _prepare_ai_background_job(db, media_id, current_user)
 
         session_factory = db.get_bind()
         from sqlalchemy.orm import sessionmaker
@@ -235,13 +244,7 @@ async def analyze_with_cloud_vision(
     mime_type = file.content_type if file is not None else None
 
     if background:
-        media = db.query(Media).filter(Media.id == media_id).first()
-        if not media:
-            raise NotFoundException(resource="Media item", identifier=media_id)
-        MediaService.ensure_media_access(media, current_user)
-        media.ai_analysis_status = "processing"
-        media.ai_error_message = None
-        db.commit()
+        _prepare_ai_background_job(db, media_id, current_user)
 
         session_factory = db.get_bind()
         from sqlalchemy.orm import sessionmaker

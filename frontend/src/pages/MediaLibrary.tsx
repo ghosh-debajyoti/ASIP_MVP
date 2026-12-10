@@ -7,6 +7,7 @@ import { MediaFilterParams, MediaItem } from '../types/media'
 import { DriveSyncJobStatus } from '../types/drive'
 import { MediaFilters } from '../components/media/MediaFilters'
 import { MediaCard } from '../components/media/MediaCard'
+import { getOriginalDriveSource } from '../utils/driveSource'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -47,6 +48,7 @@ export const MediaLibrary: React.FC = () => {
     category: searchParams.get('category') || 'all',
     mediaType: (searchParams.get('mediaType') as MediaFilterParams['mediaType']) || 'all',
     reviewStatus: (searchParams.get('reviewStatus') as MediaFilterParams['reviewStatus']) || 'all',
+    usageRights: (searchParams.get('usageRights') as MediaFilterParams['usageRights']) || 'all',
     dateFrom: searchParams.get('dateFrom') || '',
     dateTo: searchParams.get('dateTo') || '',
     sortBy: (searchParams.get('sortBy') as MediaFilterParams['sortBy']) || 'recently_indexed',
@@ -204,6 +206,7 @@ export const MediaLibrary: React.FC = () => {
       category: 'all',
       mediaType: 'all',
       reviewStatus: 'all',
+      usageRights: 'all',
       dateFrom: '',
       dateTo: '',
       sortBy: 'recently_indexed',
@@ -253,6 +256,7 @@ export const MediaLibrary: React.FC = () => {
       isCategoryFiltered ||
       (filters.mediaType && filters.mediaType !== 'all') ||
       (filters.reviewStatus && filters.reviewStatus !== 'all') ||
+      (filters.usageRights && filters.usageRights !== 'all') ||
       filters.dateFrom ||
       filters.dateTo
   )
@@ -535,15 +539,24 @@ export const MediaLibrary: React.FC = () => {
             )}
 
             <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-              <a
-                href={previewItem.drive_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-              >
-                <span>Open original link</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              {(() => {
+                const previewSource = getOriginalDriveSource(previewItem)
+                return previewSource.available && previewSource.url ? (
+                  <a
+                    href={previewSource.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  >
+                    <span>Open Original in Google Drive</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                ) : (
+                  <span className="text-xs text-slate-400">
+                    Original Google Drive file unavailable
+                  </span>
+                )
+              })()}
               <Link
                 to={`/media/${previewItem.id}`}
                 className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"

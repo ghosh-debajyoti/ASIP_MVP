@@ -18,6 +18,8 @@ class Media(Base):
 
     id = Column(String(64), primary_key=True, default=generate_uuid)
     drive_file_id = Column(String(255), unique=True, index=True, nullable=False)
+    source_provider = Column(String(64), nullable=False, default="google_drive")
+    parent_folder_id = Column(String(255), index=True, nullable=True)
     file_name = Column(String(255), index=True, nullable=False)
     mime_type = Column(String(128), nullable=False)
     media_type = Column(String(32), index=True, nullable=False)  # image, video
@@ -33,10 +35,20 @@ class Media(Base):
     photographer = Column(String(255), index=True, nullable=True)
     programme = Column(String(255), index=True, nullable=True)
     keywords = Column(JSON, default=list, nullable=False)
-    usage_rights_status = Column(String(32), index=True, nullable=False, default="unknown")  # known, unknown, restricted
+    usage_rights_status = Column(String(32), index=True, nullable=False, default="unknown")  # cleared, restricted, unclear, unknown, pending_verification
     usage_license = Column(String(255), nullable=True)
     credit_requirements = Column(Text, nullable=True)
     consent_status = Column(Text, nullable=True)
+    copyright_holder = Column(String(255), nullable=True)
+    usage_restrictions = Column(Text, nullable=True)
+    rights_source = Column(String(512), nullable=True)
+    rights_notes = Column(Text, nullable=True)
+    rights_verified_by = Column(String(255), nullable=True)
+    rights_verified_by_id = Column(String(64), nullable=True)
+    rights_verified_at = Column(DateTime(timezone=True), nullable=True)
+    external_use_status = Column(String(32), index=True, nullable=False, default="not_approved")  # not_approved, approved
+    external_use_approved_by = Column(String(255), nullable=True)
+    external_use_approved_at = Column(DateTime(timezone=True), nullable=True)
     review_status = Column(String(32), index=True, nullable=False, default="pending")  # pending, verified
     ai_analysis_status = Column(String(32), index=True, nullable=False, default="not_analyzed")  # not_analyzed, completed, uncertain, failed
     ai_model = Column(String(128), nullable=True)

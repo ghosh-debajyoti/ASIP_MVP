@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Image as ImageIcon, BookOpen, X, ArrowRight, AlertCircle } from 'lucide-react'
+import { Search, Image as ImageIcon, BookOpen, X, ArrowRight, AlertCircle, ExternalLink } from 'lucide-react'
 import { searchService } from '../../services/search.service'
 import { MediaItem } from '../../types/media'
 import { FactItem } from '../../types/facts'
 import { Badge } from '../ui/Badge'
+import { getOriginalDriveSource } from '../../utils/driveSource'
 
 interface GlobalSearchModalProps {
   isOpen: boolean
@@ -152,35 +153,61 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                     </button>
                   </div>
                   <div className="space-y-1">
-                    {mediaResults.map(item => (
-                      <div
-                        key={item.id}
-                        onClick={() => handleSelectMedia(item.id)}
-                        className="p-2.5 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 cursor-pointer transition-all flex items-center justify-between gap-3 group"
-                      >
-                        <div className="flex items-center gap-3 overflow-hidden">
-                          <img
-                            src={item.thumbnail_url}
-                            alt={item.file_name}
-                            className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
-                          />
-                          <div className="truncate">
-                            <div className="text-sm font-semibold text-slate-900 group-hover:text-cws-navy truncate">
-                              {item.species_common || item.file_name}
-                            </div>
-                            <div className="text-xs text-slate-500 truncate">
-                              {item.location || 'Location not specified'} • {item.media_type}
+                    {mediaResults.map(item => {
+                      const originalSource = getOriginalDriveSource(item)
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => handleSelectMedia(item.id)}
+                          className="p-2.5 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 cursor-pointer transition-all flex items-center justify-between gap-3 group"
+                        >
+                          <div className="flex items-center gap-3 overflow-hidden">
+                            <img
+                              src={item.thumbnail_url}
+                              alt={item.file_name}
+                              className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
+                            />
+                            <div className="truncate">
+                              <div className="text-sm font-semibold text-slate-900 group-hover:text-cws-navy truncate">
+                                {item.species_common || item.file_name}
+                              </div>
+                              <div className="text-xs text-slate-500 truncate">
+                                {item.location || 'Location not specified'} • {item.media_type}
+                              </div>
                             </div>
                           </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {originalSource.available && originalSource.url ? (
+                              <a
+                                href={originalSource.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={e => e.stopPropagation()}
+                                title="Open Original in Google Drive"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-cws-navy px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors"
+                              >
+                                <span>Open Original</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ) : (
+                              <span
+                                title={originalSource.reason || 'Original Drive file unavailable'}
+                                onClick={e => e.stopPropagation()}
+                                className="inline-flex items-center text-[11px] text-slate-400 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200"
+                              >
+                                Unavailable
+                              </span>
+                            )}
+                            <Badge
+                              variant={item.review_status === 'verified' ? 'success' : 'warning'}
+                              size="sm"
+                            >
+                              {item.review_status === 'verified' ? 'Verified' : 'Pending Review'}
+                            </Badge>
+                          </div>
                         </div>
-                        <Badge
-                          variant={item.review_status === 'verified' ? 'success' : 'warning'}
-                          size="sm"
-                        >
-                          {item.review_status === 'verified' ? 'Verified' : 'Pending Review'}
-                        </Badge>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
               )}

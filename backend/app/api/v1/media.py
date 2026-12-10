@@ -3,7 +3,18 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.user import User
-from app.schemas.media import MediaCreate, MediaUpdate, MediaItemResponse, MediaListResponse, MediaTagsBreakdownResponse
+from app.schemas.media import (
+    MediaCreate,
+    MediaUpdate,
+    MediaItemResponse,
+    MediaListResponse,
+    MediaTagsBreakdownResponse,
+    MediaSourceResponse,
+    MediaRightsUpdateRequest,
+    MediaExternalUseDecisionRequest,
+    MediaRightsHistoryResponse,
+    ExternalMediaExportResponse,
+)
 from app.services.media.media_service import MediaService
 from app.api.dependencies import get_current_user, require_roles
 
@@ -98,6 +109,84 @@ def delete_media_index(
     Never deletes or alters the original Google Drive file.
     """
     return MediaService.delete_media(db, media_id, current_user)
+
+
+@router.get("/{media_id}/source", response_model=MediaSourceResponse)
+def get_media_original_source(
+    media_id: str,
+    verify: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Returns original Google Drive source traceability details and optionally performs
+    a read-only accessibility check respecting OAuth / API-key boundaries.
+    Never modifies, copies, moves, or exposes tokens for the original file.
+    """
+    return MediaService.get_media_source(db=db, media_id=media_id, user=current_user, verify=verify)
+
+
+@router.post("/{media_id}/rights", response_model=MediaItemResponse)
+def update_media_rights(
+    media_id: str,
+    payload: MediaRightsUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "reviewer"])),
+):
+    """
+    Authorized rights verification & status update endpoint.
+    Requires Reviewer or Admin role and records a complete audit trail.
+    """
+    return MediaService.update_media_rights(
+        db=db,
+        media_id=media_id,
+        payload=payload.model_dump(exclude_unset=True),
+        user=current_user,
+    )
+
+
+@router.get("/{media_id}/rights/history", response_model=MediaRightsHistoryResponse)
+def get_media_rights_history(
+    media_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Retrieves auditable rights-status and external-use history for a media asset."""
+    return MediaService.get_rights_history(db=db, media_id=media_id, user=current_user)
+
+
+@router.post("/{media_id}/external-use", response_model=MediaItemResponse)
+def decide_media_external_use(
+    media_id: str,
+    payload: MediaExternalUseDecisionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "reviewer"])),
+):
+    """
+    Explicit external-use publication approval/revocation endpoint.
+    Enforces BOTH verified 'cleared' usage rights AND completed human content review.
+    """
+    return MediaService.decide_external_use(
+        db=db,
+        media_id=media_id,
+        approved=payload.approved,
+        reason=payload.reason,
+        user=current_user,
+    )
+
+
+@router.get("/{media_id}/external-export", response_model=ExternalMediaExportResponse)
+def export_media_for_external_use(
+    media_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    External distribution citation/package endpoint.
+    Strictly blocked unless usage rights are Cleared, human review is Verified,
+    and explicit external-use approval has been granted.
+    """
+    return MediaService.get_external_export_bundle(db=db, media_id=media_id, user=current_user)
 
 
 @router.get("/{media_id}/tags", response_model=MediaTagsBreakdownResponse)

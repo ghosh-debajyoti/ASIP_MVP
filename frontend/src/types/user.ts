@@ -21,6 +21,8 @@ export interface User {
 export interface UserPermissions {
   canEditMetadata: boolean
   canReviewTags: boolean
+  canVerifyRights?: boolean
+  canApproveExternalUse?: boolean
   canAddFacts: boolean
   canApproveFacts: boolean
   canSyncDrive: boolean

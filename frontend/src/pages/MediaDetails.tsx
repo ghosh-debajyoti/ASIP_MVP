@@ -23,14 +23,23 @@ import {
   X,
   Plus,
   ImageOff,
+  RefreshCw,
+  Shield,
+  Download,
 } from 'lucide-react'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { Alert } from '../components/ui/Alert'
+import { Select } from '../components/ui/Select'
+import { Input } from '../components/ui/Input'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { Skeleton } from '../components/ui/Skeleton'
 import { MediaEditModal } from '../components/media/MediaEditModal'
 import { useToast } from '../context/ToastContext'
 import { useAuth } from '../context/AuthContext'
+import { MediaSourceDetails, UsageRightsStatus } from '../types/media'
+import { getOriginalDriveSource } from '../utils/driveSource'
+import { getRightsDisplayMeta, normalizeRightsStatus } from '../utils/rights'
 
 export const MediaDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -42,6 +51,24 @@ export const MediaDetails: React.FC = () => {
   const [manualTagInput, setManualTagInput] = useState('')
   const [addingManualTag, setAddingManualTag] = useState(false)
   const [imgError, setImgError] = useState(false)
+  const [sourceStatus, setSourceStatus] = useState<MediaSourceDetails | null>(null)
+  const [verifyingSource, setVerifyingSource] = useState(false)
+  const [showRightsEditor, setShowRightsEditor] = useState(false)
+  const [showRightsHistory, setShowRightsHistory] = useState(false)
+  const [savingRights, setSavingRights] = useState(false)
+  const [decidingExternal, setDecidingExternal] = useState(false)
+  const [exportingBundle, setExportingBundle] = useState(false)
+  const [rightsForm, setRightsForm] = useState({
+    usage_rights_status: 'unknown' as Exclude<UsageRightsStatus, 'known'>,
+    copyright_holder: '',
+    usage_license: '',
+    usage_restrictions: '',
+    credit_requirements: '',
+    consent_status: '',
+    rights_source: '',
+    rights_notes: '',
+    reason: '',
+  })
 
   const { data: media, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['mediaItem', id],
@@ -49,6 +76,12 @@ export const MediaDetails: React.FC = () => {
     enabled: Boolean(id),
     refetchInterval: query =>
       query.state.data?.ai_analysis_status === 'processing' ? 2500 : false,
+  })
+
+  const { data: rightsHistory } = useQuery({
+    queryKey: ['mediaRightsHistory', id],
+    queryFn: () => mediaService.getRightsHistory(id!),
+    enabled: Boolean(id),
   })
 
   const aiTaggingMutation = useMutation({
@@ -161,6 +194,63 @@ export const MediaDetails: React.FC = () => {
   const verifiedTags = media.detailed_tags?.filter(t => t.status === 'approved') || []
   const wildlife = media.ai_wildlife_metadata?.wildlife_metadata
   const quality = media.ai_wildlife_metadata?.image_quality
+  const originalSource = getOriginalDriveSource(
+    sourceStatus
+      ? {
+          ...media,
+          original_url: sourceStatus.original_url,
+          source_available: sourceStatus.source_available,
+          drive_file_id: sourceStatus.drive_file_id || media.drive_file_id,
+          source_provider: sourceStatus.source_provider,
+        }
+      : media
+  )
+  const isSourceInaccessible = Boolean(
+    sourceStatus &&
+      ['not_found', 'permission_denied', 'expired', 'connection_missing', 'missing_reference'].includes(
+        sourceStatus.accessibility_status
+      )
+  )
+
+  const handleVerifySource = async () => {
+    if (!id) return
+    setVerifyingSource(true)
+    try {
+      const res = await mediaService.getMediaSource(id, true)
+      setSourceStatus(res)
+      if (res.accessibility_status === 'verified') {
+        showToast({
+          type: 'success',
+          title: 'Original Source Verified',
+          message: res.status_message,
+        })
+      } else if (
+        ['not_found', 'permission_denied', 'expired', 'connection_missing', 'missing_reference'].includes(
+          res.accessibility_status
+        )
+      ) {
+        showToast({
+          type: 'warning',
+          title: 'Original Source Issue',
+          message: res.status_message,
+        })
+      } else {
+        showToast({
+          type: 'info',
+          title: 'Source Check',
+          message: res.status_message,
+        })
+      }
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Verification Failed',
+        message: err?.message || 'Unable to verify original Google Drive file accessibility.',
+      })
+    } finally {
+      setVerifyingSource(false)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -185,16 +275,39 @@ export const MediaDetails: React.FC = () => {
             </Button>
           )}
 
-          {media.drive_url && (
-            <a
-              href={media.drive_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors"
+          {originalSource.available && originalSource.url ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                isLoading={verifyingSource}
+                leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                onClick={handleVerifySource}
+              >
+                Verify Source
+              </Button>
+              <a
+                href={originalSource.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                  isSourceInaccessible
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                <span>Open Original in Google Drive</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </>
+          ) : (
+            <span
+              title={originalSource.reason || 'Original Drive link unavailable'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 text-xs font-medium cursor-not-allowed"
             >
-              <span>Open Source Link</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
+              <span>Original File Unavailable</span>
+            </span>
           )}
         </div>
       </div>
@@ -310,6 +423,97 @@ export const MediaDetails: React.FC = () => {
                   </p>
                 </div>
               )}
+
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-slate-400 font-medium">
+                    Original Archive Source Reference
+                  </span>
+                  {originalSource.available ? (
+                    <Badge
+                      variant={
+                        sourceStatus?.accessibility_status === 'verified'
+                          ? 'success'
+                          : isSourceInaccessible
+                          ? 'warning'
+                          : 'info'
+                      }
+                      size="sm"
+                    >
+                      {sourceStatus?.accessibility_status === 'verified'
+                        ? 'Verified Accessible'
+                        : isSourceInaccessible
+                        ? 'Access Issue Detected'
+                        : 'Linked (Read-Only)'}
+                    </Badge>
+                  ) : (
+                    <Badge variant="warning" size="sm">
+                      Reference Unavailable
+                    </Badge>
+                  )}
+                </div>
+
+                {!originalSource.available ? (
+                  <Alert variant="warning" title="Original File Reference Unavailable">
+                    Original Google Drive file ID or link is missing or invalid for this record. No fabricated Drive link was generated.
+                  </Alert>
+                ) : sourceStatus ? (
+                  <Alert
+                    variant={
+                      sourceStatus.accessibility_status === 'verified'
+                        ? 'info'
+                        : isSourceInaccessible
+                        ? 'warning'
+                        : 'info'
+                    }
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>{sourceStatus.status_message}</span>
+                      {sourceStatus.accessibility_status === 'expired' && (
+                        <Link
+                          to="/settings"
+                          className="font-semibold underline hover:text-slate-900 shrink-0"
+                        >
+                          Reconnect in Settings
+                        </Link>
+                      )}
+                    </div>
+                  </Alert>
+                ) : null}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-400">Source Provider</span>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {media.source_provider === 'google_drive'
+                        ? 'Google Drive'
+                        : media.source_provider || 'Not recorded'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Drive File ID</span>
+                    <p className="font-mono text-slate-800 mt-0.5 truncate" title={media.drive_file_id || ''}>
+                      {media.drive_file_id || 'Missing'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Parent Folder ID</span>
+                    <p className="font-mono text-slate-800 mt-0.5 truncate">
+                      {sourceStatus?.parent_folder_id || media.parent_folder_id || 'Not recorded'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">Last Indexed</span>
+                    <p className="font-medium text-slate-800 mt-0.5">
+                      {media.last_synced_at
+                        ? media.last_synced_at.replace('T', ' ').slice(0, 19)
+                        : media.created_at
+                        ? media.created_at.replace('T', ' ').slice(0, 19)
+                        : 'Not recorded'}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -582,42 +786,393 @@ export const MediaDetails: React.FC = () => {
           </Card>
 
           {/* Usage Rights */}
-          <Card>
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-slate-600" />
-                <CardTitle>Usage Rights</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-3 text-xs">
-              <div>
-                <Badge
-                  variant={
-                    media.usage_rights_status === 'known'
-                      ? 'success'
-                      : media.usage_rights_status === 'restricted'
-                      ? 'danger'
-                      : 'warning'
-                  }
-                  size="sm"
-                >
-                  {media.usage_rights_status}
-                </Badge>
-              </div>
-              <div>
-                <span className="text-slate-400">License</span>
-                <p className="font-medium text-slate-800 mt-0.5">
-                  {media.usage_license || 'Not specified'}
-                </p>
-              </div>
-              {media.credit_requirements && (
-                <div>
-                  <span className="text-slate-400">Attribution</span>
-                  <p className="text-slate-600 mt-0.5">{media.credit_requirements}</p>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          {(() => {
+            const rightsMeta = getRightsDisplayMeta(media.usage_rights_status)
+            const isRightsReviewer = Boolean(
+              permissions.canVerifyRights || user?.role === 'admin' || user?.role === 'reviewer'
+            )
+            const canApproveExternal = Boolean(
+              permissions.canApproveExternalUse || user?.role === 'admin' || user?.role === 'reviewer'
+            )
+            const extStatus = media.external_use_status || 'blocked'
+            const auditItems = rightsHistory?.items || []
+
+            const openRightsEditor = () => {
+              setRightsForm({
+                usage_rights_status: normalizeRightsStatus(media.usage_rights_status),
+                copyright_holder: media.copyright_holder || '',
+                usage_license: media.usage_license || '',
+                usage_restrictions: media.usage_restrictions || '',
+                credit_requirements: media.credit_requirements || '',
+                consent_status: media.consent_status || '',
+                rights_source: media.rights_source || '',
+                rights_notes: media.rights_notes || '',
+                reason: '',
+              })
+              setShowRightsEditor(prev => !prev)
+            }
+
+            const handleSaveRights = async (e: React.FormEvent) => {
+              e.preventDefault()
+              if (!id) return
+              setSavingRights(true)
+              try {
+                const updated = await mediaService.updateMediaRights(id, rightsForm)
+                queryClient.setQueryData(['mediaItem', id], updated)
+                queryClient.invalidateQueries({ queryKey: ['media'] })
+                queryClient.invalidateQueries({ queryKey: ['mediaRightsHistory', id] })
+                setShowRightsEditor(false)
+                showToast({
+                  type: 'success',
+                  title: 'Usage Rights Updated',
+                  message: `Rights status set to ${getRightsDisplayMeta(updated.usage_rights_status).label}.`,
+                })
+              } catch (err: any) {
+                showToast({
+                  type: 'error',
+                  title: 'Rights Update Failed',
+                  message: err?.message || 'Unable to update usage rights.',
+                })
+              } finally {
+                setSavingRights(false)
+              }
+            }
+
+            const handleExternalDecision = async (approved: boolean) => {
+              if (!id) return
+              setDecidingExternal(true)
+              try {
+                const updated = await mediaService.decideExternalUse(id, approved)
+                queryClient.setQueryData(['mediaItem', id], updated)
+                queryClient.invalidateQueries({ queryKey: ['media'] })
+                queryClient.invalidateQueries({ queryKey: ['mediaRightsHistory', id] })
+                showToast({
+                  type: 'success',
+                  title: approved ? 'Approved for External Use' : 'External-Use Approval Revoked',
+                })
+              } catch (err: any) {
+                showToast({
+                  type: 'error',
+                  title: 'External Use Action Blocked',
+                  message: err?.message || 'Unable to change external-use status.',
+                })
+              } finally {
+                setDecidingExternal(false)
+              }
+            }
+
+            const handleExternalExport = async () => {
+              if (!id) return
+              setExportingBundle(true)
+              try {
+                const bundle = await mediaService.getExternalExport(id)
+                const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+                  type: 'application/json',
+                })
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = `${media.file_name.replace(/\s+/g, '_')}_rights_clearance.json`
+                document.body.appendChild(a)
+                a.click()
+                document.body.removeChild(a)
+                URL.revokeObjectURL(url)
+                showToast({
+                  type: 'success',
+                  title: 'External Citation Bundle Exported',
+                  message: 'Verified rights and attribution metadata downloaded.',
+                })
+              } catch (err: any) {
+                showToast({
+                  type: 'error',
+                  title: 'Export Blocked',
+                  message: err?.message || 'External export is blocked by usage-rights policy.',
+                })
+              } finally {
+                setExportingBundle(false)
+              }
+            }
+
+            return (
+              <Card>
+                <CardHeader className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-slate-600" />
+                    <CardTitle>Usage Rights & Protection</CardTitle>
+                  </div>
+                  {isRightsReviewer && (
+                    <button
+                      type="button"
+                      onClick={openRightsEditor}
+                      className="text-xs font-semibold text-cws-navy hover:underline"
+                    >
+                      {showRightsEditor ? 'Close' : 'Review Rights'}
+                    </button>
+                  )}
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={rightsMeta.badgeVariant} size="sm">
+                      {rightsMeta.label}
+                    </Badge>
+                    <Badge
+                      variant={
+                        extStatus === 'approved'
+                          ? 'success'
+                          : extStatus === 'not_approved'
+                          ? 'info'
+                          : 'danger'
+                      }
+                      size="sm"
+                    >
+                      {extStatus === 'approved'
+                        ? 'External Use Approved'
+                        : extStatus === 'not_approved'
+                        ? 'Eligible — Awaiting Approval'
+                        : 'External Use Blocked'}
+                    </Badge>
+                  </div>
+
+                  {extStatus !== 'approved' && (
+                    <Alert
+                      variant={
+                        rightsMeta.status === 'restricted'
+                          ? 'error'
+                          : rightsMeta.status === 'cleared'
+                          ? 'info'
+                          : 'warning'
+                      }
+                    >
+                      {media.external_use_block_reason || rightsMeta.summary}
+                    </Alert>
+                  )}
+
+                  <div className="space-y-2.5">
+                    <div>
+                      <span className="text-slate-400">Copyright Holder</span>
+                      <p className="font-medium text-slate-800 mt-0.5">
+                        {media.copyright_holder || 'Not provided'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">License Type</span>
+                      <p className="font-medium text-slate-800 mt-0.5">
+                        {media.usage_license || 'Unknown / Not provided'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Usage Restrictions</span>
+                      <p className="text-slate-700 mt-0.5">
+                        {media.usage_restrictions ||
+                          (rightsMeta.status === 'restricted'
+                            ? 'Restricted — documented conditions apply'
+                            : 'None documented')}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Attribution Requirements</span>
+                      <p className="text-slate-700 mt-0.5">
+                        {media.credit_requirements || 'Not specified'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Source of Rights Information</span>
+                      <p className="text-slate-700 mt-0.5 break-words">
+                        {media.rights_source || 'Not provided'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Verification Status</span>
+                      <p className="font-medium text-slate-800 mt-0.5">
+                        {media.rights_verified && media.rights_verified_at
+                          ? `Verified by ${media.rights_verified_by || 'Reviewer'} on ${media.rights_verified_at
+                              .replace('T', ' ')
+                              .slice(0, 16)}`
+                          : 'Unverified — external distribution blocked'}
+                      </p>
+                    </div>
+                    {media.external_use_status === 'approved' && media.external_use_approved_at && (
+                      <div>
+                        <span className="text-slate-400">External-Use Approval</span>
+                        <p className="font-medium text-emerald-800 mt-0.5">
+                          Approved by {media.external_use_approved_by || 'Reviewer'} on{' '}
+                          {media.external_use_approved_at.replace('T', ' ').slice(0, 16)}
+                        </p>
+                      </div>
+                    )}
+                    {media.rights_notes && (
+                      <div>
+                        <span className="text-slate-400">Rights Notes</span>
+                        <p className="text-slate-600 mt-0.5">{media.rights_notes}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {isRightsReviewer && showRightsEditor && (
+                    <form
+                      onSubmit={handleSaveRights}
+                      className="pt-3 border-t border-slate-200 space-y-2.5"
+                    >
+                      <Select
+                        label="Rights Status Decision"
+                        value={rightsForm.usage_rights_status}
+                        onChange={e =>
+                          setRightsForm({
+                            ...rightsForm,
+                            usage_rights_status: e.target.value as Exclude<UsageRightsStatus, 'known'>,
+                          })
+                        }
+                        options={[
+                          { value: 'unknown', label: 'Unknown' },
+                          { value: 'pending_verification', label: 'Pending Verification' },
+                          { value: 'unclear', label: 'Unclear' },
+                          { value: 'restricted', label: 'Restricted' },
+                          { value: 'cleared', label: 'Cleared (Verified)' },
+                        ]}
+                      />
+                      <Input
+                        label="Copyright Holder"
+                        value={rightsForm.copyright_holder}
+                        onChange={e =>
+                          setRightsForm({ ...rightsForm, copyright_holder: e.target.value })
+                        }
+                        placeholder="e.g. CWS / Photographer Name"
+                      />
+                      <Input
+                        label="License Type"
+                        value={rightsForm.usage_license}
+                        onChange={e =>
+                          setRightsForm({ ...rightsForm, usage_license: e.target.value })
+                        }
+                        placeholder="e.g. CC-BY-NC 4.0"
+                      />
+                      <Input
+                        label="Source of Rights Info"
+                        value={rightsForm.rights_source}
+                        onChange={e =>
+                          setRightsForm({ ...rightsForm, rights_source: e.target.value })
+                        }
+                        placeholder="Release form / donor agreement"
+                      />
+                      <Input
+                        label="Usage Restrictions"
+                        value={rightsForm.usage_restrictions}
+                        onChange={e =>
+                          setRightsForm({ ...rightsForm, usage_restrictions: e.target.value })
+                        }
+                        placeholder="Restrictions if any"
+                      />
+                      <Input
+                        label="Attribution Requirements"
+                        value={rightsForm.credit_requirements}
+                        onChange={e =>
+                          setRightsForm({ ...rightsForm, credit_requirements: e.target.value })
+                        }
+                        placeholder="Required photo credit"
+                      />
+                      <Input
+                        label="Notes / Audit Reason"
+                        value={rightsForm.reason}
+                        onChange={e => setRightsForm({ ...rightsForm, reason: e.target.value })}
+                        placeholder="Why this status is set"
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        isLoading={savingRights}
+                        className="w-full"
+                      >
+                        Save Rights Verification
+                      </Button>
+                    </form>
+                  )}
+
+                  {canApproveExternal && (
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                      {media.external_use_status === 'approved' ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          isLoading={decidingExternal}
+                          onClick={() => handleExternalDecision(false)}
+                          className="w-full"
+                        >
+                          Revoke External-Use Approval
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          isLoading={decidingExternal}
+                          disabled={!media.external_use_eligible}
+                          onClick={() => handleExternalDecision(true)}
+                          className="w-full"
+                          leftIcon={<Shield className="w-3.5 h-3.5" />}
+                        >
+                          Approve for External Use
+                        </Button>
+                      )}
+                      {!media.external_use_eligible && (
+                        <p className="text-[11px] text-slate-400">
+                          Requires both <strong>Cleared</strong> rights and{' '}
+                          <strong>Verified</strong> human content review.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {media.external_use_status === 'approved' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      isLoading={exportingBundle}
+                      onClick={handleExternalExport}
+                      className="w-full"
+                      leftIcon={<Download className="w-3.5 h-3.5" />}
+                    >
+                      Export Rights & Citation Bundle
+                    </Button>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setShowRightsHistory(prev => !prev)}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-cws-navy"
+                    >
+                      {showRightsHistory
+                        ? 'Hide Rights Audit Trail'
+                        : `View Rights Audit Trail (${auditItems.length})`}
+                    </button>
+                    {showRightsHistory && (
+                      <div className="mt-2 space-y-2 max-h-48 overflow-y-auto">
+                        {auditItems.length === 0 ? (
+                          <p className="text-[11px] text-slate-400 italic">
+                            No rights changes logged yet.
+                          </p>
+                        ) : (
+                          auditItems.map(entry => (
+                            <div
+                              key={entry.id}
+                              className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-0.5 text-[11px]"
+                            >
+                              <div className="font-semibold text-slate-800">{entry.action_label}</div>
+                              <div className="text-slate-600">{entry.details}</div>
+                              <div className="text-slate-400">
+                                {entry.changed_by} ({entry.changed_by_role}) •{' '}
+                                {entry.timestamp ? entry.timestamp.replace('T', ' ').slice(0, 16) : ''}
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )
+          })()}
         </div>
       </div>
 

@@ -1,12 +1,23 @@
+import re
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from sqlalchemy import or_, and_, desc, asc
 from sqlalchemy.orm import Session, selectinload
 from app.models.media import Media
 from app.models.media_tag import MediaTag
 from app.models.activity_log import ActivityLog
 from app.models.user import User
-from app.core.exceptions import NotFoundException, DuplicateResourceException, PermissionDeniedException
+from app.core.exceptions import (
+    CWSException,
+    NotFoundException,
+    DuplicateResourceException,
+    PermissionDeniedException,
+)
+from app.services.media.rights_service import RightsPolicyService, PROTECTED_RIGHTS_FIELDS
+
+_DRIVE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{3,128}$")
+_DRIVE_URL_HOSTS = {"drive.google.com", "docs.google.com"}
 
 
 class MediaService:
@@ -36,8 +47,74 @@ class MediaService:
             raise PermissionDeniedException("access this private Drive asset (restricted to owner or admin)")
 
     @staticmethod
-    def serialize_media_item(media: Media) -> Dict[str, Any]:
+    def _is_valid_drive_url(raw_url: str) -> bool:
+        if not raw_url:
+            return False
+        lower = raw_url.lower()
+        if "example.invalid" in lower or "/file/d//view" in lower:
+            return False
+        try:
+            parsed = urlsplit(raw_url)
+        except Exception:
+            return False
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in ("https", "http") or host not in _DRIVE_URL_HOSTS:
+            return False
+        clean_path = parsed.path.strip("/")
+        if clean_path.lower() in ("x", "invalid", "missing"):
+            return False
+        return bool(parsed.query or clean_path)
+
+    @classmethod
+    def resolve_original_source(cls, media: Media) -> Dict[str, Any]:
+        """
+        Deterministically resolves a media record's canonical Google Drive source URL
+        without ever fabricating links when source references are missing or invalid.
+        Prefers verified Drive `webViewLink` (`drive_url`) over fallback `/file/d/{id}/view`.
+        """
+        drive_file_id = (getattr(media, "drive_file_id", None) or "").strip()
+        raw_url = (getattr(media, "drive_url", None) or "").strip()
+        raw_provider = getattr(media, "source_provider", None)
+        provider = (raw_provider if raw_provider is not None else "google_drive").strip()
+        parent_folder_id = (getattr(media, "parent_folder_id", None) or "").strip() or None
+
+        has_valid_id = bool(drive_file_id and _DRIVE_ID_PATTERN.match(drive_file_id))
+        has_valid_url = cls._is_valid_drive_url(raw_url)
+
+        if has_valid_url and (not raw_provider or provider == "google_drive"):
+            return {
+                "source_provider": provider or "google_drive",
+                "drive_file_id": drive_file_id or None,
+                "parent_folder_id": parent_folder_id,
+                "original_url": raw_url,
+                "url_source": "webview_link",
+                "source_available": True,
+            }
+
+        if not raw_url and has_valid_id and provider == "google_drive":
+            return {
+                "source_provider": "google_drive",
+                "drive_file_id": drive_file_id,
+                "parent_folder_id": parent_folder_id,
+                "original_url": f"https://drive.google.com/file/d/{drive_file_id}/view",
+                "url_source": "drive_file_id",
+                "source_available": True,
+            }
+
+        return {
+            "source_provider": provider or None,
+            "drive_file_id": drive_file_id or None,
+            "parent_folder_id": parent_folder_id,
+            "original_url": None,
+            "url_source": "unavailable",
+            "source_available": False,
+        }
+
+    @classmethod
+    def serialize_media_item(cls, media: Media) -> Dict[str, Any]:
         """Convert a Media ORM instance into the unified dictionary representation."""
+        source_ref = cls.resolve_original_source(media)
+        rights_state = RightsPolicyService.resolve_rights_state(media)
         detailed_tags = []
         ai_suggested_tags = []
         verified_tags = []
@@ -69,8 +146,12 @@ class MediaService:
         return {
             "id": media.id,
             "drive_file_id": media.drive_file_id,
+            "source_provider": source_ref["source_provider"] or "google_drive",
+            "parent_folder_id": source_ref["parent_folder_id"],
             "file_name": media.file_name,
             "drive_url": media.drive_url,
+            "original_url": source_ref["original_url"],
+            "source_available": source_ref["source_available"],
             "thumbnail_url": media.thumbnail_url,
             "preview_url": media.preview_url,
             "mime_type": media.mime_type,
@@ -95,13 +176,28 @@ class MediaService:
             "ai_error_message": getattr(media, "ai_error_message", None),
             "ai_categories": media.ai_categories if isinstance(getattr(media, "ai_categories", None), list) else [],
             "ai_wildlife_metadata": getattr(media, "ai_wildlife_metadata", None),
-            "usage_rights_status": media.usage_rights_status,
+            "usage_rights_status": rights_state["usage_rights_status"],
             "usage_license": media.usage_license,
             "credit_requirements": media.credit_requirements,
             "consent_status": media.consent_status,
+            "copyright_holder": getattr(media, "copyright_holder", None),
+            "usage_restrictions": getattr(media, "usage_restrictions", None),
+            "rights_source": getattr(media, "rights_source", None),
+            "rights_notes": getattr(media, "rights_notes", None),
+            "rights_verified": rights_state["rights_verified"],
+            "rights_verified_by": rights_state["rights_verified_by"],
+            "rights_verified_at": rights_state["rights_verified_at"],
+            "external_use_eligible": rights_state["external_use_eligible"],
+            "external_use_status": rights_state["external_use_status"],
+            "external_use_block_reason": rights_state["external_use_block_reason"],
+            "external_use_approved_by": rights_state["external_use_approved_by"],
+            "external_use_approved_at": rights_state["external_use_approved_at"],
             "owner_user_id": media.owner_user_id,
             "drive_connection_id": media.drive_connection_id,
             "is_shared": media.is_shared,
+            "source_created_at": media.source_created_at.isoformat() if getattr(media, "source_created_at", None) else None,
+            "source_modified_at": media.source_modified_at.isoformat() if getattr(media, "source_modified_at", None) else None,
+            "last_synced_at": media.last_synced_at.isoformat() if getattr(media, "last_synced_at", None) else None,
             "created_at": media.created_at.isoformat() if media.created_at else "",
             "updated_at": media.updated_at.isoformat() if media.updated_at else "",
         }
@@ -138,7 +234,20 @@ class MediaService:
             query = query.filter(Media.review_status == review_status.lower())
 
         if usage_rights and usage_rights.lower() != "all":
-            query = query.filter(Media.usage_rights_status == usage_rights.lower())
+            rights_val = usage_rights.strip().lower()
+            if rights_val == "cleared":
+                query = query.filter(
+                    and_(Media.usage_rights_status == "cleared", Media.rights_verified_at.isnot(None))
+                )
+            elif rights_val in ("pending_verification", "known"):
+                query = query.filter(
+                    or_(
+                        Media.usage_rights_status.in_(["pending_verification", "known"]),
+                        and_(Media.usage_rights_status == "cleared", Media.rights_verified_at.is_(None)),
+                    )
+                )
+            else:
+                query = query.filter(Media.usage_rights_status == rights_val)
 
         if species:
             s_term = f"%{species.lower()}%"
@@ -238,7 +347,7 @@ class MediaService:
             raise DuplicateResourceException("Media", "drive_file_id", data["drive_file_id"])
 
         try:
-            payload = dict(data)
+            payload = RightsPolicyService.normalize_create_payload(dict(data), user)
             payload.setdefault("owner_user_id", user.id)
             media = Media(**payload)
             db.add(media)
@@ -257,6 +366,25 @@ class MediaService:
                 details=f"Added media item {media.file_name} from Drive reference.",
             )
             db.add(log)
+            if media.usage_rights_status == "cleared":
+                db.add(
+                    ActivityLog(
+                        user_id=user.id,
+                        user_name=user.full_name,
+                        user_role=user.role.capitalize(),
+                        action="rights_cleared",
+                        action_label="Verified & Cleared Image Usage Rights",
+                        entity_type="media",
+                        entity_id=media.id,
+                        entity_title=media.file_name,
+                        details="Rights status initialized and verified as 'cleared'.",
+                        audit_metadata={
+                            "previous_status": None,
+                            "new_status": "cleared",
+                            "reason": "Initial verified clearance upon creation",
+                        },
+                    )
+                )
             db.commit()
             db.refresh(media)
         except Exception:
@@ -273,30 +401,83 @@ class MediaService:
 
         cls.ensure_media_access(media, user)
 
+        if updates.get("review_status") == "verified" and not RightsPolicyService.is_rights_reviewer(user):
+            raise PermissionDeniedException(
+                "approve human content review status (requires reviewer or admin role)"
+            )
+
+        rights_updates = {k: updates[k] for k in PROTECTED_RIGHTS_FIELDS if k in updates}
+        if "photographer" in updates:
+            rights_updates["photographer"] = updates["photographer"]
+        rights_reason = updates.get("rights_change_reason")
+
         try:
-            # Apply provided fields
+            # Apply non-rights metadata fields
             changed_fields = []
             for key, value in updates.items():
+                if key in PROTECTED_RIGHTS_FIELDS or key == "rights_change_reason":
+                    continue
                 if value is not None and hasattr(media, key):
                     setattr(media, key, value)
                     changed_fields.append(key)
 
+            # Apply rights metadata/status changes through unified policy & audit service
+            rights_changed = RightsPolicyService.update_rights_fields(
+                db=db,
+                media=media,
+                updates=rights_updates,
+                user=user,
+                reason=rights_reason,
+                strict_reviewer_only=False,
+            )
+
+            # Revoke external-use approval if human content review moves back to non-verified
+            if media.review_status != "verified" and media.external_use_status == "approved":
+                current_rights_status = RightsPolicyService.resolve_rights_state(media)["usage_rights_status"]
+                media.external_use_status = "not_approved"
+                media.external_use_approved_by = None
+                media.external_use_approved_at = None
+                db.add(
+                    ActivityLog(
+                        user_id=user.id,
+                        user_name=user.full_name,
+                        user_role=user.role.capitalize(),
+                        action="external_use_revoked",
+                        action_label="Revoked External-Use Approval",
+                        entity_type="media",
+                        entity_id=media.id,
+                        entity_title=media.file_name,
+                        details="External-use status: 'approved' -> 'not_approved'. Reason: Human review status reverted to pending.",
+                        audit_metadata={
+                            "previous_status": "approved",
+                            "new_status": "not_approved",
+                            "rights_status": current_rights_status,
+                            "reason": "Human review status reverted to pending.",
+                        },
+                    )
+                )
+
             media.updated_at = datetime.now(timezone.utc)
 
-            # Record activity log
-            log_details = f"Updated metadata fields: {', '.join(changed_fields)}." if changed_fields else "Updated media metadata."
-            log = ActivityLog(
-                user_id=user.id,
-                user_name=user.full_name,
-                user_role=user.role.capitalize(),
-                action="media_updated",
-                action_label="Updated media metadata",
-                entity_type="media",
-                entity_id=media.id,
-                entity_title=media.file_name,
-                details=log_details,
-            )
-            db.add(log)
+            if changed_fields or not rights_changed:
+                log_details = (
+                    f"Updated metadata fields: {', '.join(changed_fields)}."
+                    if changed_fields
+                    else "Updated media metadata."
+                )
+                db.add(
+                    ActivityLog(
+                        user_id=user.id,
+                        user_name=user.full_name,
+                        user_role=user.role.capitalize(),
+                        action="media_updated",
+                        action_label="Updated media metadata",
+                        entity_type="media",
+                        entity_id=media.id,
+                        entity_title=media.file_name,
+                        details=log_details,
+                    )
+                )
             db.commit()
             db.refresh(media)
         except Exception:
@@ -304,6 +485,118 @@ class MediaService:
             raise
 
         return cls.serialize_media_item(media)
+
+    @classmethod
+    def update_media_rights(
+        cls,
+        db: Session,
+        media_id: str,
+        payload: Dict[str, Any],
+        user: User,
+    ) -> Dict[str, Any]:
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        cls.ensure_media_access(media, user)
+        try:
+            RightsPolicyService.update_rights_fields(
+                db=db,
+                media=media,
+                updates=payload,
+                user=user,
+                reason=payload.get("reason"),
+                strict_reviewer_only=True,
+            )
+            db.commit()
+            db.refresh(media)
+        except Exception:
+            db.rollback()
+            raise
+        return cls.serialize_media_item(media)
+
+    @classmethod
+    def decide_external_use(
+        cls,
+        db: Session,
+        media_id: str,
+        approved: bool,
+        user: User,
+        reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        cls.ensure_media_access(media, user)
+        try:
+            RightsPolicyService.set_external_use_decision(
+                db=db,
+                media=media,
+                approved=approved,
+                user=user,
+                reason=reason,
+            )
+            db.commit()
+            db.refresh(media)
+        except Exception:
+            db.rollback()
+            raise
+        return cls.serialize_media_item(media)
+
+    @classmethod
+    def get_external_export_bundle(
+        cls,
+        db: Session,
+        media_id: str,
+        user: User,
+    ) -> Dict[str, Any]:
+        media = db.query(Media).options(selectinload(Media.tags)).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        cls.ensure_media_access(media, user)
+        RightsPolicyService.require_external_use_clearance(db, media, require_approved_status=True)
+        serialized = cls.serialize_media_item(media)
+        return {
+            "success": True,
+            "media_id": media.id,
+            "drive_file_id": media.drive_file_id,
+            "file_name": media.file_name,
+            "mime_type": media.mime_type,
+            "original_url": serialized["original_url"],
+            "usage_rights_status": serialized["usage_rights_status"],
+            "copyright_holder": serialized["copyright_holder"],
+            "usage_license": serialized["usage_license"],
+            "credit_requirements": serialized["credit_requirements"],
+            "usage_restrictions": serialized["usage_restrictions"],
+            "rights_source": serialized["rights_source"],
+            "rights_verified_by": serialized["rights_verified_by"],
+            "rights_verified_at": serialized["rights_verified_at"],
+            "external_use_approved_by": serialized["external_use_approved_by"],
+            "external_use_approved_at": serialized["external_use_approved_at"],
+            "verified_tags": serialized["verified_tags"],
+        }
+
+    @classmethod
+    def get_rights_history(
+        cls,
+        db: Session,
+        media_id: str,
+        user: User,
+    ) -> Dict[str, Any]:
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        cls.ensure_media_access(media, user)
+        items = RightsPolicyService.get_rights_audit_history(db, media.id)
+        return {
+            "success": True,
+            "media_id": media.id,
+            "items": items,
+            "total": len(items),
+        }
 
     @classmethod
     def delete_media(cls, db: Session, media_id: str, user: User) -> Dict[str, Any]:
@@ -377,3 +670,133 @@ class MediaService:
             "verified_tags": verified,
             "rejected_tags": rejected,
         }
+
+    @classmethod
+    def get_media_source(
+        cls,
+        db: Session,
+        media_id: str,
+        user: Optional[User] = None,
+        verify: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Returns original Google Drive source traceability details for a media record
+        and optionally checks read-only accessibility respecting OAuth and API-key isolation.
+        """
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        cls.ensure_media_access(media, user)
+        source_ref = cls.resolve_original_source(media)
+
+        auth_mode = "oauth" if media.drive_connection_id else ("api_key" if source_ref["source_available"] else "none")
+        base_payload: Dict[str, Any] = {
+            "success": True,
+            "media_id": media.id,
+            "source_provider": source_ref["source_provider"],
+            "drive_file_id": source_ref["drive_file_id"],
+            "file_name": media.file_name,
+            "mime_type": media.mime_type,
+            "parent_folder_id": source_ref["parent_folder_id"],
+            "original_url": source_ref["original_url"],
+            "url_source": source_ref["url_source"],
+            "source_available": source_ref["source_available"],
+            "accessibility_status": "reference_only" if source_ref["source_available"] else "missing_reference",
+            "status_message": (
+                "Original Google Drive source reference is available."
+                if source_ref["source_available"]
+                else "Original Google Drive file ID or link is missing or invalid for this record."
+            ),
+            "auth_mode": auth_mode,
+            "source_created_at": media.source_created_at.isoformat() if getattr(media, "source_created_at", None) else None,
+            "source_modified_at": media.source_modified_at.isoformat() if getattr(media, "source_modified_at", None) else None,
+            "last_synced_at": media.last_synced_at.isoformat() if getattr(media, "last_synced_at", None) else None,
+        }
+
+        if not verify or not source_ref["source_available"] or not source_ref["drive_file_id"]:
+            return base_payload
+
+        from app.models.drive_connection import DriveConnection
+        from app.services.drive.multiuser_drive_service import MultiUserDriveService
+
+        fid = source_ref["drive_file_id"]
+        try:
+            f_meta: Optional[Dict[str, Any]] = None
+            if media.drive_connection_id:
+                base_payload["auth_mode"] = "oauth"
+                conn = db.query(DriveConnection).filter(DriveConnection.id == media.drive_connection_id).first()
+                target_conn = conn if (conn and user and conn.app_user_id == user.id) else (
+                    MultiUserDriveService.get_user_connection(db, user, include_expired=True) if user else None
+                )
+                if not target_conn or target_conn.connection_status == "disconnected":
+                    base_payload["accessibility_status"] = "connection_missing"
+                    base_payload["status_message"] = (
+                        "No active Google Drive OAuth connection is available for your account to verify this file."
+                    )
+                    return base_payload
+                if target_conn.connection_status == "expired":
+                    base_payload["accessibility_status"] = "expired"
+                    base_payload["status_message"] = (
+                        "Your Google Drive OAuth authorization has expired. Please reconnect your Google Drive account."
+                    )
+                    return base_payload
+
+                adapter = MultiUserDriveService.get_adapter_for_user(target_conn, db=db)
+                f_meta = (
+                    adapter.get_file_metadata(fid, raise_on_error=True)
+                    if hasattr(adapter, "service") and getattr(adapter, "service", None) is not None
+                    else adapter.get_file_metadata(fid)
+                )
+            else:
+                base_payload["auth_mode"] = "api_key"
+                if not MultiUserDriveService.is_api_key_configured():
+                    base_payload["accessibility_status"] = "unavailable"
+                    base_payload["status_message"] = (
+                        "Google Drive API key is not configured on the backend to verify public file accessibility."
+                    )
+                    return base_payload
+                adapter = MultiUserDriveService.get_api_key_adapter()
+                f_meta = adapter.get_file_metadata(fid, raise_on_error=True)
+
+            if not f_meta or f_meta.get("trashed"):
+                base_payload["accessibility_status"] = "not_found"
+                base_payload["status_message"] = (
+                    "Original file was not found or has been moved to Trash in Google Drive."
+                )
+                return base_payload
+
+            if f_meta.get("webViewLink") and cls._is_valid_drive_url(f_meta["webViewLink"]):
+                base_payload["original_url"] = f_meta["webViewLink"]
+                base_payload["url_source"] = "webview_link"
+            if f_meta.get("parent_id") and not base_payload["parent_folder_id"]:
+                base_payload["parent_folder_id"] = f_meta["parent_id"]
+
+            base_payload["accessibility_status"] = "verified"
+            base_payload["status_message"] = "Original Google Drive file is accessible and verified (read-only)."
+            return base_payload
+
+        except CWSException as exc:
+            code_map = {
+                "DRIVE_RESOURCE_NOT_FOUND": (
+                    "not_found",
+                    "Original file was not found in Google Drive (it may have been deleted or trashed).",
+                ),
+                "DRIVE_PERMISSION_DENIED": (
+                    "permission_denied",
+                    "Access to the original Google Drive file is denied by Google Drive sharing permissions.",
+                ),
+                "DRIVE_TOKEN_EXPIRED": (
+                    "expired",
+                    "Your Google Drive OAuth authorization has expired or was revoked. Please reconnect your account.",
+                ),
+                "DRIVE_OAUTH_NOT_CONFIGURED": ("unavailable", exc.message),
+                "DRIVE_NOT_CONFIGURED": ("unavailable", exc.message),
+                "DRIVE_API_KEY_INVALID": ("unavailable", exc.message),
+                "DRIVE_QUOTA_EXCEEDED": ("unavailable", exc.message),
+                "DRIVE_API_ERROR": ("unavailable", exc.message),
+            }
+            mapped_status, mapped_msg = code_map.get(exc.error_code, ("unavailable", exc.message))
+            base_payload["accessibility_status"] = mapped_status
+            base_payload["status_message"] = mapped_msg
+            return base_payload
