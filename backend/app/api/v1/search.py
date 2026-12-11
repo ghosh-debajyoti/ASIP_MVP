@@ -3,6 +3,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.user import User
+from app.schemas.fact import FactualQuestionRequest, FactualAnswerResponse
+from app.services.facts.factual_answer_service import FactualAnswerService
 from app.services.search.search_service import UnifiedSearchService
 from app.api.dependencies import get_current_user
 
@@ -27,4 +29,23 @@ def unified_search(
         query=search_term,
         limit_per_module=limit,
         user=current_user,
+    )
+
+
+@router.post("/ask", response_model=FactualAnswerResponse)
+def ask_archive_question(
+    payload: FactualQuestionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Unified grounded Q&A endpoint delegating to FactualAnswerService so search
+    and Q&A interfaces enforce identical evidence and insufficiency rules.
+    """
+    return FactualAnswerService.answer_question(
+        db=db,
+        question=payload.question,
+        user=current_user,
+        include_verified_media=payload.include_verified_media,
+        verify_sources=payload.verify_sources,
     )

@@ -47,23 +47,79 @@ class MediaService:
             raise PermissionDeniedException("access this private Drive asset (restricted to owner or admin)")
 
     @staticmethod
-    def _is_valid_drive_url(raw_url: str) -> bool:
-        if not raw_url:
+    def is_valid_source_url(raw_url: Optional[str], *, allow_external_https: bool = False) -> bool:
+        cleaned = (raw_url or "").strip()
+        if not cleaned:
             return False
-        lower = raw_url.lower()
-        if "example.invalid" in lower or "/file/d//view" in lower:
+        lower = cleaned.lower()
+        if "example.invalid" in lower or "/file/d//view" in lower or "localhost" in lower or "127.0.0.1" in lower:
             return False
         try:
-            parsed = urlsplit(raw_url)
+            parsed = urlsplit(cleaned)
         except Exception:
             return False
         host = (parsed.hostname or "").lower()
-        if parsed.scheme not in ("https", "http") or host not in _DRIVE_URL_HOSTS:
+        if parsed.scheme not in ("https", "http") or not host:
+            return False
+        if not allow_external_https and host not in _DRIVE_URL_HOSTS:
+            return False
+        if allow_external_https and "." not in host:
             return False
         clean_path = parsed.path.strip("/")
-        if clean_path.lower() in ("x", "invalid", "missing"):
+        if clean_path.lower() in ("x", "invalid", "missing", "unavailable", "none"):
             return False
-        return bool(parsed.query or clean_path)
+        if host in _DRIVE_URL_HOSTS:
+            return bool(parsed.query or clean_path)
+        return True
+
+    @classmethod
+    def _is_valid_drive_url(cls, raw_url: str) -> bool:
+        return cls.is_valid_source_url(raw_url, allow_external_https=False)
+
+    @classmethod
+    def resolve_fact_source_reference(
+        cls,
+        *,
+        source_url: Optional[str],
+        drive_file_id: Optional[str],
+    ) -> Dict[str, Any]:
+        """
+        Resolves an institutional fact's original source link safely without fabricating URLs.
+        Prefers a validated explicit URL and falls back to Drive view URL only for valid Drive IDs.
+        """
+        clean_url = (source_url or "").strip()
+        clean_id = (drive_file_id or "").strip()
+        is_drive_id = bool(
+            clean_id
+            and _DRIVE_ID_PATTERN.match(clean_id)
+            and clean_id.lower() not in ("x", "invalid", "missing", "unavailable", "none")
+        )
+        if cls.is_valid_source_url(clean_url, allow_external_https=True):
+            host = (urlsplit(clean_url).hostname or "").lower()
+            provider = "google_drive" if host in _DRIVE_URL_HOSTS else "external_archive"
+            return {
+                "source_provider": provider,
+                "drive_file_id": clean_id or None,
+                "original_url": clean_url,
+                "source_available": True,
+                "display_url": clean_url,
+            }
+        if is_drive_id and not clean_url:
+            canonical = f"https://drive.google.com/file/d/{clean_id}/view"
+            return {
+                "source_provider": "google_drive",
+                "drive_file_id": clean_id,
+                "original_url": canonical,
+                "source_available": True,
+                "display_url": canonical,
+            }
+        return {
+            "source_provider": "google_drive" if is_drive_id else None,
+            "drive_file_id": clean_id or None,
+            "original_url": None,
+            "source_available": False,
+            "display_url": "Original source unavailable",
+        }
 
     @classmethod
     def resolve_original_source(cls, media: Media) -> Dict[str, Any]:
@@ -717,64 +773,85 @@ class MediaService:
         if not verify or not source_ref["source_available"] or not source_ref["drive_file_id"]:
             return base_payload
 
+        verified = cls.verify_drive_file_accessibility(
+            db=db,
+            drive_file_id=source_ref["drive_file_id"],
+            user=user,
+            drive_connection_id=media.drive_connection_id,
+            existing_parent_folder_id=base_payload["parent_folder_id"],
+        )
+        base_payload.update(verified)
+        return base_payload
+
+    @classmethod
+    def verify_drive_file_accessibility(
+        cls,
+        db: Session,
+        drive_file_id: str,
+        *,
+        user: Optional[User] = None,
+        drive_connection_id: Optional[str] = None,
+        existing_parent_folder_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Performs non-destructive read-only Drive accessibility verification for a file ID."""
         from app.models.drive_connection import DriveConnection
         from app.services.drive.multiuser_drive_service import MultiUserDriveService
 
-        fid = source_ref["drive_file_id"]
+        result: Dict[str, Any] = {}
         try:
             f_meta: Optional[Dict[str, Any]] = None
-            if media.drive_connection_id:
-                base_payload["auth_mode"] = "oauth"
-                conn = db.query(DriveConnection).filter(DriveConnection.id == media.drive_connection_id).first()
+            if drive_connection_id:
+                result["auth_mode"] = "oauth"
+                conn = db.query(DriveConnection).filter(DriveConnection.id == drive_connection_id).first()
                 target_conn = conn if (conn and user and conn.app_user_id == user.id) else (
                     MultiUserDriveService.get_user_connection(db, user, include_expired=True) if user else None
                 )
                 if not target_conn or target_conn.connection_status == "disconnected":
-                    base_payload["accessibility_status"] = "connection_missing"
-                    base_payload["status_message"] = (
+                    result["accessibility_status"] = "connection_missing"
+                    result["status_message"] = (
                         "No active Google Drive OAuth connection is available for your account to verify this file."
                     )
-                    return base_payload
+                    return result
                 if target_conn.connection_status == "expired":
-                    base_payload["accessibility_status"] = "expired"
-                    base_payload["status_message"] = (
+                    result["accessibility_status"] = "expired"
+                    result["status_message"] = (
                         "Your Google Drive OAuth authorization has expired. Please reconnect your Google Drive account."
                     )
-                    return base_payload
+                    return result
 
                 adapter = MultiUserDriveService.get_adapter_for_user(target_conn, db=db)
                 f_meta = (
-                    adapter.get_file_metadata(fid, raise_on_error=True)
+                    adapter.get_file_metadata(drive_file_id, raise_on_error=True)
                     if hasattr(adapter, "service") and getattr(adapter, "service", None) is not None
-                    else adapter.get_file_metadata(fid)
+                    else adapter.get_file_metadata(drive_file_id)
                 )
             else:
-                base_payload["auth_mode"] = "api_key"
+                result["auth_mode"] = "api_key"
                 if not MultiUserDriveService.is_api_key_configured():
-                    base_payload["accessibility_status"] = "unavailable"
-                    base_payload["status_message"] = (
+                    result["accessibility_status"] = "unavailable"
+                    result["status_message"] = (
                         "Google Drive API key is not configured on the backend to verify public file accessibility."
                     )
-                    return base_payload
+                    return result
                 adapter = MultiUserDriveService.get_api_key_adapter()
-                f_meta = adapter.get_file_metadata(fid, raise_on_error=True)
+                f_meta = adapter.get_file_metadata(drive_file_id, raise_on_error=True)
 
             if not f_meta or f_meta.get("trashed"):
-                base_payload["accessibility_status"] = "not_found"
-                base_payload["status_message"] = (
+                result["accessibility_status"] = "not_found"
+                result["status_message"] = (
                     "Original file was not found or has been moved to Trash in Google Drive."
                 )
-                return base_payload
+                return result
 
             if f_meta.get("webViewLink") and cls._is_valid_drive_url(f_meta["webViewLink"]):
-                base_payload["original_url"] = f_meta["webViewLink"]
-                base_payload["url_source"] = "webview_link"
-            if f_meta.get("parent_id") and not base_payload["parent_folder_id"]:
-                base_payload["parent_folder_id"] = f_meta["parent_id"]
+                result["original_url"] = f_meta["webViewLink"]
+                result["url_source"] = "webview_link"
+            if f_meta.get("parent_id") and not existing_parent_folder_id:
+                result["parent_folder_id"] = f_meta["parent_id"]
 
-            base_payload["accessibility_status"] = "verified"
-            base_payload["status_message"] = "Original Google Drive file is accessible and verified (read-only)."
-            return base_payload
+            result["accessibility_status"] = "verified"
+            result["status_message"] = "Original Google Drive file is accessible and verified (read-only)."
+            return result
 
         except CWSException as exc:
             code_map = {
@@ -797,6 +874,6 @@ class MediaService:
                 "DRIVE_API_ERROR": ("unavailable", exc.message),
             }
             mapped_status, mapped_msg = code_map.get(exc.error_code, ("unavailable", exc.message))
-            base_payload["accessibility_status"] = mapped_status
-            base_payload["status_message"] = mapped_msg
-            return base_payload
+            result["accessibility_status"] = mapped_status
+            result["status_message"] = mapped_msg
+            return result

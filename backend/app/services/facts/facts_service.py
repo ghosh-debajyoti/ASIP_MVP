@@ -11,6 +11,25 @@ from app.core.exceptions import (
     PermissionDeniedException,
     ValidationErrorException,
 )
+from app.services.media.media_service import MediaService
+
+
+def _parse_optional_iso_datetime(raw_value: Optional[Any]) -> Optional[datetime]:
+    """Parses optional ISO date/datetime input without substituting current/ingestion dates."""
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, datetime):
+        return raw_value if raw_value.tzinfo else raw_value.replace(tzinfo=timezone.utc)
+    if isinstance(raw_value, str):
+        cleaned = raw_value.strip()
+        if not cleaned:
+            return None
+        try:
+            parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except ValueError as exc:
+            raise ValidationErrorException(f"Invalid ISO date/datetime value '{cleaned}': {exc}")
+    return None
 
 
 class FactsService:
@@ -31,6 +50,17 @@ class FactsService:
                     "created_at": v.created_at.isoformat() if v.created_at else "",
                 })
 
+        src_ref = MediaService.resolve_fact_source_reference(
+            source_url=fact.source_url,
+            drive_file_id=fact.source_drive_file_id,
+        )
+        raw_pub = (getattr(fact, "source_published_at", None) or "").strip() or None
+        raw_mod = getattr(fact, "source_modified_at", None)
+        mod_iso = raw_mod.isoformat() if raw_mod else None
+        raw_idx = getattr(fact, "source_indexed_at", None)
+        idx_iso = raw_idx.isoformat() if raw_idx else None
+        ingested_iso = fact.created_at.isoformat() if fact.created_at else None
+
         return {
             "id": fact.id,
             "title": fact.title,
@@ -41,12 +71,22 @@ class FactsService:
             "source_document_name": fact.source_document_name,
             "source_drive_file_id": fact.source_drive_file_id,
             "source_url": fact.source_url,
+            "original_url": src_ref["original_url"],
+            "source_available": src_ref["source_available"],
+            "display_url": src_ref["display_url"],
+            "source_published_at": raw_pub,
+            "display_publication_date": raw_pub if raw_pub else "Date unavailable",
+            "source_modified_at": mod_iso,
+            "display_modified_date": mod_iso.split("T", 1)[0] if mod_iso else "Date unavailable",
+            "source_indexed_at": idx_iso,
+            "archive_ingested_at": ingested_iso,
+            "supporting_excerpt": getattr(fact, "supporting_excerpt", None),
             "approval_status": fact.approval_status,
             "approved_by": fact.approved_by,
             "approved_at": fact.approved_at.isoformat() if fact.approved_at else None,
             "last_reviewed_at": fact.last_reviewed_at.isoformat() if fact.last_reviewed_at else None,
             "created_by": fact.created_by,
-            "created_at": fact.created_at.isoformat() if fact.created_at else "",
+            "created_at": ingested_iso or "",
             "updated_at": fact.updated_at.isoformat() if fact.updated_at else "",
             "versions": versions_data if include_versions else None,
         }
@@ -127,6 +167,11 @@ class FactsService:
             raise ValidationErrorException("Every fact requires an identifiable source document and reporting period.")
 
         try:
+            pub_date = (data.get("source_published_at") or "").strip() or None
+            mod_dt = _parse_optional_iso_datetime(data.get("source_modified_at"))
+            idx_dt = _parse_optional_iso_datetime(data.get("source_indexed_at"))
+            excerpt = (data.get("supporting_excerpt") or "").strip() or None
+
             fact = Fact(
                 title=data["title"],
                 fact_value=data["fact_value"],
@@ -136,6 +181,10 @@ class FactsService:
                 source_document_name=data["source_document_name"],
                 source_drive_file_id=data.get("source_drive_file_id"),
                 source_url=data["source_url"],
+                source_published_at=pub_date,
+                source_modified_at=mod_dt,
+                source_indexed_at=idx_dt,
+                supporting_excerpt=excerpt,
                 approval_status="pending",  # Always begins as pending
                 created_by=user.full_name,
             )
@@ -181,7 +230,13 @@ class FactsService:
             new_status = "pending" if reset_status else previous_status
 
             for key, value in updates.items():
-                if value is not None and hasattr(fact, key):
+                if value is None or not hasattr(fact, key):
+                    continue
+                if key in ("source_modified_at", "source_indexed_at"):
+                    setattr(fact, key, _parse_optional_iso_datetime(value))
+                elif key == "source_published_at":
+                    setattr(fact, key, value.strip() or None if isinstance(value, str) else value)
+                else:
                     setattr(fact, key, value)
 
             if reset_status:

@@ -25,6 +25,10 @@ class Fact(Base):
     source_document_name = Column(String(255), nullable=False)
     source_drive_file_id = Column(String(255), index=True, nullable=True)
     source_url = Column(String(1024), nullable=False)
+    source_published_at = Column(String(64), nullable=True)
+    source_modified_at = Column(DateTime(timezone=True), nullable=True)
+    source_indexed_at = Column(DateTime(timezone=True), nullable=True)
+    supporting_excerpt = Column(Text, nullable=True)
     approval_status = Column(String(32), index=True, nullable=False, default="pending")  # pending, approved, outdated
     approved_by = Column(String(255), nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)

@@ -1,6 +1,13 @@
 export type FactStatus = 'approved' | 'pending' | 'outdated'
 export type FactCategory = 'Programme' | 'Statistics' | 'Conservation' | 'Organisation'
 
+export type EvidenceStatus =
+  | 'supported'
+  | 'insufficient_evidence'
+  | 'no_evidence_found'
+  | 'conflicting_evidence'
+  | 'source_inaccessible'
+
 export interface FactItem {
   id: string
   title: string
@@ -11,6 +18,16 @@ export interface FactItem {
   source_document_name: string
   source_drive_file_id?: string
   source_url: string
+  original_url?: string | null
+  source_available?: boolean
+  display_url?: string
+  source_published_at?: string | null
+  display_publication_date?: string
+  source_modified_at?: string | null
+  display_modified_date?: string
+  source_indexed_at?: string | null
+  archive_ingested_at?: string | null
+  supporting_excerpt?: string | null
   approval_status: FactStatus
   approved_by?: string
   approved_at?: string
@@ -27,4 +44,62 @@ export interface FactFilterParams {
   sortBy?: 'recently_updated' | 'title_asc' | 'period_desc'
   page?: number
   pageSize?: number
+}
+
+export interface EvidenceSourceAttribution {
+  source_id: string
+  source_type: 'approved_fact' | 'verified_media'
+  title: string
+  record_title: string
+  source_provider?: string | null
+  drive_file_id?: string | null
+  original_url?: string | null
+  source_available: boolean
+  display_url: string
+  accessibility_status: string
+  accessibility_message?: string | null
+  publication_date?: string | null
+  display_publication_date: string
+  source_modified_at?: string | null
+  display_modified_date: string
+  source_indexed_at?: string | null
+  archive_ingested_at?: string | null
+  supporting_excerpt?: string | null
+  reporting_period?: string | null
+  approved_by?: string | null
+  approved_at?: string | null
+  usage_rights_status?: string | null
+  external_use_status?: string | null
+}
+
+export interface DocumentedClaim {
+  claim_id: string
+  statement: string
+  category: string
+  reporting_period?: string | null
+  supporting_excerpt?: string | null
+  source_ids: string[]
+}
+
+export interface ConflictDetail {
+  topic: string
+  summary: string
+  conflicting_fact_ids: string[]
+  values: string[]
+}
+
+export interface FactualAnswerResponse {
+  success: boolean
+  question: string
+  evidence_status: EvidenceStatus
+  sufficient_evidence: boolean
+  sufficiency_reason?: string | null
+  answer_summary: string
+  fallback_message?: string | null
+  documented_facts: DocumentedClaim[]
+  sources: EvidenceSourceAttribution[]
+  conflicts: ConflictDetail[]
+  missing_details: string[]
+  recommended_evidence?: string | null
+  generated_by: string
 }

@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Optional, List, Literal
 from pydantic import BaseModel, Field, ConfigDict
 
 
@@ -28,6 +28,16 @@ class FactItemResponse(BaseModel):
     source_document_name: str
     source_drive_file_id: Optional[str] = None
     source_url: str
+    original_url: Optional[str] = None
+    source_available: bool = True
+    display_url: str = "Original source unavailable"
+    source_published_at: Optional[str] = None
+    display_publication_date: str = "Date unavailable"
+    source_modified_at: Optional[str] = None
+    display_modified_date: str = "Date unavailable"
+    source_indexed_at: Optional[str] = None
+    archive_ingested_at: Optional[str] = None
+    supporting_excerpt: Optional[str] = None
     approval_status: str  # approved, pending, outdated
     approved_by: Optional[str] = None
     approved_at: Optional[str] = None
@@ -47,6 +57,10 @@ class FactCreate(BaseModel):
     source_document_name: str = Field(..., max_length=255)
     source_drive_file_id: Optional[str] = Field(None, max_length=255)
     source_url: str = Field(..., min_length=1, max_length=1024)
+    source_published_at: Optional[str] = Field(None, max_length=64)
+    source_modified_at: Optional[str] = Field(None, max_length=64)
+    source_indexed_at: Optional[str] = Field(None, max_length=64)
+    supporting_excerpt: Optional[str] = None
 
 
 class FactUpdate(BaseModel):
@@ -58,6 +72,10 @@ class FactUpdate(BaseModel):
     source_document_name: Optional[str] = None
     source_drive_file_id: Optional[str] = None
     source_url: Optional[str] = None
+    source_published_at: Optional[str] = None
+    source_modified_at: Optional[str] = None
+    source_indexed_at: Optional[str] = None
+    supporting_excerpt: Optional[str] = None
     change_reason: Optional[str] = "Updated institutional fact content"
 
 
@@ -72,3 +90,73 @@ class FactListResponse(BaseModel):
     page: int = 1
     page_size: int = 20
     success: bool = True
+
+
+class FactualQuestionRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=500)
+    include_verified_media: bool = True
+    verify_sources: bool = False
+
+
+class EvidenceSourceAttribution(BaseModel):
+    source_id: str
+    source_type: Literal["approved_fact", "verified_media"]
+    title: str
+    record_title: str
+    source_provider: Optional[str] = None
+    drive_file_id: Optional[str] = None
+    original_url: Optional[str] = None
+    source_available: bool = False
+    display_url: str = "Original source unavailable"
+    accessibility_status: str = "reference_only"
+    accessibility_message: Optional[str] = None
+    publication_date: Optional[str] = None
+    display_publication_date: str = "Date unavailable"
+    source_modified_at: Optional[str] = None
+    display_modified_date: str = "Date unavailable"
+    source_indexed_at: Optional[str] = None
+    archive_ingested_at: Optional[str] = None
+    supporting_excerpt: Optional[str] = None
+    reporting_period: Optional[str] = None
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
+    usage_rights_status: Optional[str] = None
+    external_use_status: Optional[str] = None
+
+
+class DocumentedClaim(BaseModel):
+    claim_id: str
+    statement: str
+    category: str
+    reporting_period: Optional[str] = None
+    supporting_excerpt: Optional[str] = None
+    source_ids: List[str] = Field(default_factory=list)
+
+
+class ConflictDetail(BaseModel):
+    topic: str
+    summary: str
+    conflicting_fact_ids: List[str] = Field(default_factory=list)
+    values: List[str] = Field(default_factory=list)
+
+
+class FactualAnswerResponse(BaseModel):
+    success: bool = True
+    question: str
+    evidence_status: Literal[
+        "supported",
+        "insufficient_evidence",
+        "no_evidence_found",
+        "conflicting_evidence",
+        "source_inaccessible",
+    ]
+    sufficient_evidence: bool = False
+    sufficiency_reason: Optional[str] = None
+    answer_summary: str
+    fallback_message: Optional[str] = None
+    documented_facts: List[DocumentedClaim] = Field(default_factory=list)
+    sources: List[EvidenceSourceAttribution] = Field(default_factory=list)
+    conflicts: List[ConflictDetail] = Field(default_factory=list)
+    missing_details: List[str] = Field(default_factory=list)
+    recommended_evidence: Optional[str] = None
+    generated_by: str = "grounded_archive_retrieval"

@@ -9,8 +9,11 @@ from app.schemas.fact import (
     FactReviewAction,
     FactItemResponse,
     FactListResponse,
+    FactualQuestionRequest,
+    FactualAnswerResponse,
 )
 from app.services.facts.facts_service import FactsService
+from app.services.facts.factual_answer_service import FactualAnswerService
 from app.api.dependencies import get_current_user, require_roles
 
 router = APIRouter(prefix="/facts", tags=["Approved Facts Register"])
@@ -45,6 +48,26 @@ def list_facts(
         page=page,
         page_size=page_size,
         user=current_user,
+    )
+
+
+@router.post("/ask", response_model=FactualAnswerResponse)
+def ask_factual_question(
+    payload: FactualQuestionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Answers factual questions strictly from approved institutional facts and
+    authorized verified media with source attribution, date verification, and
+    explicit evidence-insufficiency reporting.
+    """
+    return FactualAnswerService.answer_question(
+        db=db,
+        question=payload.question,
+        user=current_user,
+        include_verified_media=payload.include_verified_media,
+        verify_sources=payload.verify_sources,
     )
 
 

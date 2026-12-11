@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Image as ImageIcon, BookOpen, X, ArrowRight, AlertCircle, ExternalLink } from 'lucide-react'
+import { Search, Image as ImageIcon, BookOpen, X, ArrowRight, AlertCircle, ExternalLink, Sparkles } from 'lucide-react'
 import { searchService } from '../../services/search.service'
 import { MediaItem } from '../../types/media'
 import { FactItem } from '../../types/facts'
 import { Badge } from '../ui/Badge'
 import { getOriginalDriveSource } from '../../utils/driveSource'
+import { formatDistinctDate, resolveFactSourceLink } from '../../utils/factualAnswer'
+import { FactualAnswerPanel } from '../facts/FactualAnswerPanel'
 
 interface GlobalSearchModalProps {
   isOpen: boolean
@@ -19,6 +21,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   const [loading, setLoading] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [retryTick, setRetryTick] = useState(0)
+  const [showFactualQA, setShowFactualQA] = useState(false)
+  const [askSignal, setAskSignal] = useState(0)
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -96,7 +100,23 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
           />
           {query && (
             <button
-              onClick={() => setQuery('')}
+              type="button"
+              onClick={() => {
+                setShowFactualQA(true)
+                setAskSignal(s => s + 1)
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cws-navy text-white text-[11px] font-semibold hover:bg-slate-800 shrink-0"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Ask QA</span>
+            </button>
+          )}
+          {query && (
+            <button
+              onClick={() => {
+                setQuery('')
+                setShowFactualQA(false)
+              }}
               className="p-1 rounded text-slate-400 hover:text-slate-600"
               aria-label="Clear search"
             >
@@ -106,6 +126,29 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         </div>
 
         <div className="max-h-[60vh] overflow-y-auto p-4 space-y-5">
+          {showFactualQA && (
+            <div className="pb-4 border-b border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-cws-navy uppercase tracking-wider flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Evidence-Based Factual Answer
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowFactualQA(false)}
+                  className="text-[11px] text-slate-400 hover:text-slate-700"
+                >
+                  Hide Q&A
+                </button>
+              </div>
+              <FactualAnswerPanel
+                initialQuestion={query}
+                autoAskSignal={askSignal}
+                compact
+                onNavigate={onClose}
+              />
+            </div>
+          )}
           {loading ? (
             <div className="py-12 text-center text-sm text-slate-400">
               Searching CWS SMART ARCHIVE...
@@ -219,26 +262,46 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                     Related Institutional Facts ({factsResults.length})
                   </div>
                   <div className="space-y-1.5">
-                    {factsResults.map(fact => (
-                      <div
-                        key={fact.id}
-                        className="p-3 rounded-xl bg-slate-50/70 border border-slate-100 space-y-1"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <h4 className="text-sm font-semibold text-slate-900">{fact.title}</h4>
-                          <Badge
-                            variant={fact.approval_status === 'approved' ? 'success' : 'neutral'}
-                            size="sm"
-                          >
-                            {fact.approval_status}
-                          </Badge>
+                    {factsResults.map(fact => {
+                      const srcLink = resolveFactSourceLink(fact)
+                      return (
+                        <div
+                          key={fact.id}
+                          className="p-3 rounded-xl bg-slate-50/70 border border-slate-100 space-y-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <h4 className="text-sm font-semibold text-slate-900">{fact.title}</h4>
+                            <Badge
+                              variant={fact.approval_status === 'approved' ? 'success' : 'neutral'}
+                              size="sm"
+                            >
+                              {fact.approval_status}
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-slate-600 line-clamp-2">{fact.fact_value}</p>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                            <span>
+                              {fact.reporting_period} • Source: {fact.source_document_name} • Source Date:{' '}
+                              {fact.display_publication_date || formatDistinctDate(fact.source_published_at)} • Ingested:{' '}
+                              {formatDistinctDate(fact.archive_ingested_at || fact.created_at)}
+                            </span>
+                            {srcLink.available && srcLink.url ? (
+                              <a
+                                href={srcLink.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-cws-navy font-semibold hover:underline"
+                              >
+                                <span>Open Source</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ) : (
+                              <span className="text-amber-700 font-medium">Original source unavailable</span>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-xs text-slate-600 line-clamp-2">{fact.fact_value}</p>
-                        <div className="text-[11px] text-slate-400">
-                          {fact.reporting_period} • Source: {fact.source_document_name}
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
               )}

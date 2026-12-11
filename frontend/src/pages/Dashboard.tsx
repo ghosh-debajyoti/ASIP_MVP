@@ -21,6 +21,7 @@ import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Alert } from '../components/ui/Alert'
 import { Skeleton } from '../components/ui/Skeleton'
+import { FactualAnswerPanel } from '../components/facts/FactualAnswerPanel'
 
 export const Dashboard: React.FC = () => {
   const { isAuthenticated, isAuthLoading } = useAuth()
@@ -336,6 +337,24 @@ export const Dashboard: React.FC = () => {
           </CardContent>
         </Card>
       </div>
+
+      {/* Evidence-Based Archive Q&A (Phases 3, 4 & 5) */}
+      <Card>
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <CardTitle>Evidence-Based Archive Q&amp;A</CardTitle>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Answers strictly from approved archive facts and verified media with source attribution, publication dates, and explicit uncertainty when evidence is insufficient.
+            </p>
+          </div>
+          <Badge variant="neutral" size="sm">
+            Phases 3–5 Grounded QA
+          </Badge>
+        </CardHeader>
+        <CardContent>
+          <FactualAnswerPanel />
+        </CardContent>
+      </Card>
 
       {/* Bottom Row: Recent Media Additions & Recent Processing Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

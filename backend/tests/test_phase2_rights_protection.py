@@ -717,9 +717,11 @@ def test_cross_phase_links_rights_and_safe_neon_upgrade_script(
                     "'completed', '[]', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
                 )
 
+            from scripts.verify_and_upgrade_neon import TARGET_HEAD_REVISION
+
             upgrade_summary = run_safe_upgrade(db_url, backup_path=os.path.join(tmpdir, "backup.json"))
             assert upgrade_summary["success"] is True
-            assert upgrade_summary["after"]["current_revision"] == "006_image_rights_protection"
+            assert upgrade_summary["after"]["current_revision"] == TARGET_HEAD_REVISION
             assert upgrade_summary["after"]["row_counts"]["media"] == 1
             assert os.path.exists(backup_file)
 

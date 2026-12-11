@@ -80,6 +80,18 @@ def run_schema_migrations(engine: Engine):
                 if act_cols and "audit_metadata" not in act_cols:
                     conn.exec_driver_sql("ALTER TABLE activity_logs ADD COLUMN audit_metadata JSON")
 
+                res_facts = conn.exec_driver_sql("PRAGMA table_info(facts)").fetchall()
+                fact_cols = {row[1] for row in res_facts}
+                if fact_cols:
+                    if "source_published_at" not in fact_cols:
+                        conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN source_published_at VARCHAR(64)")
+                    if "source_modified_at" not in fact_cols:
+                        conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN source_modified_at TIMESTAMP")
+                    if "source_indexed_at" not in fact_cols:
+                        conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN source_indexed_at TIMESTAMP")
+                    if "supporting_excerpt" not in fact_cols:
+                        conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN supporting_excerpt TEXT")
+
                 conn.commit()
 
             elif dialect in ("postgresql", "postgres"):
@@ -110,6 +122,10 @@ def run_schema_migrations(engine: Engine):
                 conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_media_parent_folder_id ON media (parent_folder_id)")
                 conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_media_external_use_status ON media (external_use_status)")
                 conn.exec_driver_sql("ALTER TABLE activity_logs ADD COLUMN IF NOT EXISTS audit_metadata JSONB")
+                conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN IF NOT EXISTS source_published_at VARCHAR(64)")
+                conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN IF NOT EXISTS source_modified_at TIMESTAMP WITH TIME ZONE")
+                conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN IF NOT EXISTS source_indexed_at TIMESTAMP WITH TIME ZONE")
+                conn.exec_driver_sql("ALTER TABLE facts ADD COLUMN IF NOT EXISTS supporting_excerpt TEXT")
                 conn.commit()
         except Exception as e:
             logger.warning(f"Schema migration notice (harmless if fresh database): {e}")

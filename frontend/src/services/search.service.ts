@@ -1,6 +1,6 @@
 import { apiClient } from './api'
 import { MediaItem } from '../types/media'
-import { FactItem } from '../types/facts'
+import { FactItem, FactualAnswerResponse } from '../types/facts'
 
 export interface GlobalSearchResponse {
   media: MediaItem[]
@@ -19,5 +19,19 @@ export const searchService = {
       limit: limit.toString(),
     })
     return apiClient<GlobalSearchResponse>(`/api/search?${qs.toString()}`)
+  },
+
+  async askQuestion(
+    question: string,
+    options?: { includeVerifiedMedia?: boolean; verifySources?: boolean }
+  ): Promise<FactualAnswerResponse> {
+    return apiClient<FactualAnswerResponse>('/api/search/ask', {
+      method: 'POST',
+      body: JSON.stringify({
+        question: question.trim(),
+        include_verified_media: options?.includeVerifiedMedia ?? true,
+        verify_sources: options?.verifySources ?? false,
+      }),
+    })
   },
 }

@@ -29,7 +29,7 @@ if BASE_DIR not in sys.path:
 from app.core.config import settings
 from app.database.session import create_db_engine, normalize_database_url
 
-TARGET_HEAD_REVISION = "006_image_rights_protection"
+TARGET_HEAD_REVISION = "007_fact_source_dates_and_evidence"
 BACKUP_TABLES = (
     "users",
     "drive_connections",
@@ -55,6 +55,12 @@ PHASE2_COLUMNS = (
     "external_use_approved_at",
 )
 EXPECTED_INDEXES = ("ix_media_parent_folder_id", "ix_media_external_use_status")
+PHASE4_FACT_COLUMNS = (
+    "source_published_at",
+    "source_modified_at",
+    "source_indexed_at",
+    "supporting_excerpt",
+)
 
 
 def _json_default(value: Any) -> str:
@@ -93,6 +99,9 @@ def inspect_database_state(database_url: str) -> Dict[str, Any]:
         media_indexes = [i["name"] for i in inspector.get_indexes("media")]
     if "activity_logs" in tables:
         activity_cols = [c["name"] for c in inspector.get_columns("activity_logs")]
+    fact_cols: List[str] = []
+    if "facts" in tables:
+        fact_cols = [c["name"] for c in inspector.get_columns("facts")]
 
     engine.dispose()
     return {
@@ -102,6 +111,7 @@ def inspect_database_state(database_url: str) -> Dict[str, Any]:
         "row_counts": row_counts,
         "missing_phase1_columns": [c for c in PHASE1_COLUMNS if c not in media_cols],
         "missing_phase2_media_columns": [c for c in PHASE2_COLUMNS if c not in media_cols],
+        "missing_phase4_fact_columns": [c for c in PHASE4_FACT_COLUMNS if c not in fact_cols],
         "missing_audit_metadata": "audit_metadata" not in activity_cols if "activity_logs" in tables else True,
         "missing_phase1_phase2_indexes": [idx for idx in EXPECTED_INDEXES if idx not in media_indexes],
     }
@@ -197,7 +207,12 @@ def run_safe_upgrade(
 
     if after["current_revision"] != TARGET_HEAD_REVISION:
         raise RuntimeError(f"Expected revision {TARGET_HEAD_REVISION}, got {after['current_revision']}")
-    if after["missing_phase1_columns"] or after["missing_phase2_media_columns"] or after["missing_phase1_phase2_indexes"]:
+    if (
+        after["missing_phase1_columns"]
+        or after["missing_phase2_media_columns"]
+        or after["missing_phase4_fact_columns"]
+        or after["missing_phase1_phase2_indexes"]
+    ):
         raise RuntimeError(f"Missing expected schema elements after upgrade: {after}")
 
     return {
