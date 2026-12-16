@@ -395,12 +395,12 @@ def migrate_database(
         if extra_table_names:
             extra_meta.create_all(bind=target_engine)
 
-        # Ensure alembic_version table exists on target
+        # Ensure alembic_version table exists on target with sufficient width (>32 chars)
         with target_engine.begin() as conn:
             conn.execute(
                 text(
                     "CREATE TABLE IF NOT EXISTS alembic_version ("
-                    "version_num VARCHAR(32) NOT NULL, "
+                    "version_num VARCHAR(128) NOT NULL, "
                     "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))"
                 )
             )
@@ -454,7 +454,7 @@ def migrate_database(
             target_table = Table(
                 "alembic_version",
                 Base.metadata,
-                Column("version_num", String(32), primary_key=True),
+                Column("version_num", String(128), primary_key=True),
                 extend_existing=True,
             )
 

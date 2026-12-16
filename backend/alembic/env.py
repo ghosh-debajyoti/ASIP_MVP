@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from app.core.config import settings
 from app.database.base import Base
+from app.database.migrations import ensure_alembic_version_capacity
 from app.database.session import normalize_database_url
 import app.models  # Load all models for metadata detection
 
@@ -54,7 +55,11 @@ def run_migrations_online() -> None:
         )
 
         with context.begin_transaction():
+            ensure_alembic_version_capacity(connection)
             context.run_migrations()
+
+        if not context.get_context().impl.transactional_ddl and connection.in_transaction():
+            connection.commit()
 
 
 if context.is_offline_mode():

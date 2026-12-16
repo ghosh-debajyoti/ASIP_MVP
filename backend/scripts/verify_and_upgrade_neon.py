@@ -102,12 +102,23 @@ def inspect_database_state(database_url: str) -> Dict[str, Any]:
     fact_cols: List[str] = []
     if "facts" in tables:
         fact_cols = [c["name"] for c in inspector.get_columns("facts")]
+    version_num_length: Optional[int] = None
+    if "alembic_version" in tables:
+        av_cols = {c["name"]: c for c in inspector.get_columns("alembic_version")}
+        vcol = av_cols.get("version_num")
+        version_num_length = getattr(vcol.get("type"), "length", None) if vcol else None
 
     engine.dispose()
     return {
         "dialect": engine.dialect.name,
         "tables": sorted(tables),
         "current_revision": current_revision,
+        "alembic_version_num_length": version_num_length,
+        "version_column_widening_needed": bool(
+            engine.dialect.name in ("postgresql", "postgres")
+            and version_num_length is not None
+            and version_num_length < 128
+        ),
         "row_counts": row_counts,
         "missing_phase1_columns": [c for c in PHASE1_COLUMNS if c not in media_cols],
         "missing_phase2_media_columns": [c for c in PHASE2_COLUMNS if c not in media_cols],

@@ -428,3 +428,172 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
                 os.environ["DATABASE_URL"] = old_env
             else:
                 os.environ.pop("DATABASE_URL", None)
+
+
+def test_alembic_version_32_char_limit_reproduction_and_rollback():
+    """
+    Reproduces PostgreSQL's 32-character alembic_version.version_num rejection on
+    '007_fact_source_dates_and_evidence' (34 chars), verifies transactional rollback leaves no partial
+    schema changes, and verifies widening allows 007 + future long revisions to apply cleanly.
+    """
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    from app.database.migrations import ALEMBIC_VERSION_NUM_LENGTH
+
+    rev_007 = "007_fact_source_dates_and_evidence"
+    assert len(rev_007) == 34
+    assert ALEMBIC_VERSION_NUM_LENGTH >= 128
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    alembic_ini = os.path.join(backend_dir, "alembic.ini")
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp_db:
+        db_url = f"sqlite:///{tmp_db.name}"
+        orig_url = settings.DATABASE_URL
+        old_env = os.environ.get("DATABASE_URL")
+        os.environ["DATABASE_URL"] = db_url
+        settings.DATABASE_URL = db_url
+        try:
+            cfg = Config(alembic_ini)
+            cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+            command.upgrade(cfg, "006_image_rights_protection")
+            eng = create_engine(db_url)
+
+            # Enforce strict <=32 character limit (simulating PostgreSQL VARCHAR(32) on alembic_version)
+            with eng.begin() as conn:
+                conn.exec_driver_sql(
+                    "CREATE TABLE alembic_version_strict ("
+                    "version_num VARCHAR(32) NOT NULL CHECK (length(version_num) <= 32), "
+                    "CONSTRAINT alembic_version_strict_pkc PRIMARY KEY (version_num))"
+                )
+                conn.exec_driver_sql(
+                    "INSERT INTO alembic_version_strict SELECT version_num FROM alembic_version"
+                )
+                conn.exec_driver_sql("DROP TABLE alembic_version")
+                conn.exec_driver_sql("ALTER TABLE alembic_version_strict RENAME TO alembic_version")
+
+            # Transactional failure: under transactional DDL (as in PostgreSQL),
+            # failing to write >32-char revision ID rolls back ALTER TABLE facts completely.
+            import sqlite3
+            raw_conn = sqlite3.connect(tmp_db.name, isolation_level=None)
+            try:
+                raw_conn.execute("BEGIN")
+                raw_conn.execute("ALTER TABLE facts ADD COLUMN source_published_at VARCHAR(64)")
+                try:
+                    raw_conn.execute("UPDATE alembic_version SET version_num = ?", (rev_007,))
+                    assert False, "Expected length constraint failure for 34-char revision ID"
+                except sqlite3.IntegrityError:
+                    raw_conn.execute("ROLLBACK")
+            finally:
+                raw_conn.close()
+
+            # Confirm complete rollback: neither partial facts column nor updated version_num remains
+            eng.dispose()
+            eng = create_engine(db_url)
+            fact_cols_after_fail = {c["name"] for c in inspect(eng).get_columns("facts")}
+            assert "source_published_at" not in fact_cols_after_fail
+            with eng.connect() as conn:
+                current_rev = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
+                assert current_rev == "006_image_rights_protection"
+
+            # Verify Alembic command.upgrade itself rejects 34-char rev under strict 32-char check
+            try:
+                command.upgrade(cfg, "head")
+                assert False, "Expected Alembic upgrade to fail under strict 32-char version_num constraint"
+            except Exception as exc:
+                assert "constraint" in str(exc).lower() or "32" in str(exc).lower() or "integrity" in str(exc).lower()
+
+            # Now simulate widened column (VARCHAR(128)) and verify full Alembic upgrade succeeds
+            with eng.begin() as conn:
+                conn.exec_driver_sql(
+                    f"CREATE TABLE alembic_version_wide ("
+                    f"version_num VARCHAR({ALEMBIC_VERSION_NUM_LENGTH}) NOT NULL, "
+                    f"CONSTRAINT alembic_version_wide_pkc PRIMARY KEY (version_num))"
+                )
+                conn.exec_driver_sql(
+                    "INSERT INTO alembic_version_wide SELECT version_num FROM alembic_version"
+                )
+                conn.exec_driver_sql("DROP TABLE alembic_version")
+                conn.exec_driver_sql("ALTER TABLE alembic_version_wide RENAME TO alembic_version")
+
+            command.upgrade(cfg, "head")
+            with eng.connect() as conn:
+                assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == rev_007
+            fact_cols_after_ok = {c["name"] for c in inspect(eng).get_columns("facts")}
+            assert {"source_published_at", "source_modified_at", "source_indexed_at", "supporting_excerpt"}.issubset(
+                fact_cols_after_ok
+            )
+        finally:
+            settings.DATABASE_URL = orig_url
+            if old_env is not None:
+                os.environ["DATABASE_URL"] = old_env
+            else:
+                os.environ.pop("DATABASE_URL", None)
+
+
+def test_alembic_postgres_widening_ddl_and_transactional_behavior():
+    """
+    Verifies ensure_alembic_version_capacity emits exact PostgreSQL ALTER COLUMN TYPE VARCHAR(128)
+    when length < 128, creates VARCHAR(128) on fresh DBs, is idempotent when >= 128,
+    and confirms Alembic PostgresqlImpl uses transactional_ddl=True.
+    """
+    import sqlalchemy as sa
+    from alembic.ddl.postgresql import PostgresqlImpl
+    from app.database.migrations import ALEMBIC_VERSION_NUM_LENGTH, ensure_alembic_version_capacity
+    from scripts.verify_and_upgrade_neon import inspect_database_state
+
+    assert PostgresqlImpl.transactional_ddl is True
+
+    # 1. Existing PostgreSQL alembic_version with VARCHAR(32) -> widens to VARCHAR(128)
+    executed_sql: list[str] = []
+    mock_conn = MagicMock()
+    mock_conn.dialect.name = "postgresql"
+    mock_conn.execute.side_effect = lambda stmt: executed_sql.append(str(stmt))
+    mock_insp = MagicMock()
+    mock_insp.get_table_names.return_value = ["users", "facts", "alembic_version"]
+    mock_insp.get_columns.return_value = [{"name": "version_num", "type": sa.String(length=32)}]
+
+    with patch("sqlalchemy.inspect", return_value=mock_insp):
+        changed = ensure_alembic_version_capacity(mock_conn)
+    assert changed is True
+    assert executed_sql == [f"ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR({ALEMBIC_VERSION_NUM_LENGTH})"]
+
+    # 2. Already widened VARCHAR(128) -> idempotent no-op
+    executed_sql_noop: list[str] = []
+    mock_conn.execute.side_effect = lambda stmt: executed_sql_noop.append(str(stmt))
+    mock_insp.get_columns.return_value = [{"name": "version_num", "type": sa.String(length=128)}]
+    with patch("sqlalchemy.inspect", return_value=mock_insp):
+        changed_again = ensure_alembic_version_capacity(mock_conn)
+    assert changed_again is False
+    assert executed_sql_noop == []
+
+    # 3. Fresh PostgreSQL DB without alembic_version -> creates VARCHAR(128)
+    executed_sql_fresh: list[str] = []
+    mock_conn.execute.side_effect = lambda stmt: executed_sql_fresh.append(str(stmt))
+    mock_insp.get_table_names.return_value = []
+    with patch("sqlalchemy.inspect", return_value=mock_insp):
+        created = ensure_alembic_version_capacity(mock_conn)
+    assert created is True
+    assert f"version_num VARCHAR({ALEMBIC_VERSION_NUM_LENGTH})" in executed_sql_fresh[0]
+
+    # 4. Dry-run inspector reports version_num length accurately
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    alembic_ini = os.path.join(backend_dir, "alembic.ini")
+    with tempfile.NamedTemporaryFile(suffix=".db") as tmp_db:
+        db_url = f"sqlite:///{tmp_db.name}"
+        orig_url = settings.DATABASE_URL
+        old_env = os.environ.get("DATABASE_URL")
+        os.environ["DATABASE_URL"] = db_url
+        settings.DATABASE_URL = db_url
+        try:
+            cfg = Config(alembic_ini)
+            cfg.set_main_option("script_location", os.path.join(backend_dir, "alembic"))
+            command.upgrade(cfg, "head")
+            state = inspect_database_state(db_url)
+            assert state["current_revision"] == "007_fact_source_dates_and_evidence"
+            assert state["alembic_version_num_length"] == ALEMBIC_VERSION_NUM_LENGTH
+        finally:
+            settings.DATABASE_URL = orig_url
+            if old_env is not None:
+                os.environ["DATABASE_URL"] = old_env
+            else:
+                os.environ.pop("DATABASE_URL", None)

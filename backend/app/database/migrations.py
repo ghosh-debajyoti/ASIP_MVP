@@ -1,7 +1,50 @@
 import logging
-from sqlalchemy.engine import Engine
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
 
 logger = logging.getLogger(__name__)
+
+ALEMBIC_VERSION_NUM_LENGTH = 128
+
+
+def ensure_alembic_version_capacity(connection: Connection) -> bool:
+    """
+    Ensures alembic_version exists and its version_num column can store revision IDs
+    longer than Alembic's 32-character default (e.g. 007_fact_source_dates_and_evidence).
+    Returns True if a table creation or column widening DDL statement was executed.
+    """
+    inspector = sa.inspect(connection)
+    tables = set(inspector.get_table_names())
+    if "alembic_version" not in tables:
+        connection.execute(
+            sa.text(
+                f"CREATE TABLE IF NOT EXISTS alembic_version ("
+                f"version_num VARCHAR({ALEMBIC_VERSION_NUM_LENGTH}) NOT NULL, "
+                f"CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)"
+                f")"
+            )
+        )
+        return True
+
+    cols = {col["name"]: col for col in inspector.get_columns("alembic_version")}
+    version_col = cols.get("version_num")
+    current_length = getattr(version_col.get("type"), "length", None) if version_col else None
+    dialect_name = (getattr(connection.dialect, "name", "") or "").lower()
+
+    if (
+        dialect_name in ("postgresql", "postgres")
+        and current_length is not None
+        and current_length < ALEMBIC_VERSION_NUM_LENGTH
+    ):
+        connection.execute(
+            sa.text(
+                f"ALTER TABLE alembic_version "
+                f"ALTER COLUMN version_num TYPE VARCHAR({ALEMBIC_VERSION_NUM_LENGTH})"
+            )
+        )
+        return True
+
+    return False
 
 
 def run_schema_migrations(engine: Engine):
