@@ -8,6 +8,7 @@ from app.schemas.media import (
     MediaUpdate,
     MediaItemResponse,
     MediaListResponse,
+    MediaFilterOptionsResponse,
     MediaTagsBreakdownResponse,
     MediaSourceResponse,
     MediaRightsUpdateRequest,
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/media", tags=["Media Discovery Engine"])
 def list_media(
     search: Optional[str] = Query(None),
     q: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
     media_type: Optional[str] = Query(None),
     species: Optional[str] = Query(None),
     location: Optional[str] = Query(None),
@@ -51,6 +53,7 @@ def list_media(
     return MediaService.get_media_list(
         db=db,
         search=search_term,
+        category=category,
         media_type=media_type,
         species=species,
         location=location,
@@ -65,6 +68,18 @@ def list_media(
         page_size=page_size,
         user=current_user,
     )
+
+
+@router.get("/filter-options", response_model=MediaFilterOptionsResponse)
+def get_media_filter_options(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Returns distinct species, locations, photographers, programmes, and categories
+    populated strictly from the authenticated user's accessible indexed media records.
+    """
+    return MediaService.get_filter_options(db=db, user=current_user)
 
 
 @router.get("/{media_id}", response_model=MediaItemResponse)

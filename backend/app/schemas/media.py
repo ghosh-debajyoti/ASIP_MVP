@@ -237,3 +237,13 @@ class MediaListResponse(BaseModel):
     page: int = 1
     page_size: int = 20
     success: bool = True
+
+
+class MediaFilterOptionsResponse(BaseModel):
+    success: bool = True
+    species: List[str] = Field(default_factory=list)
+    locations: List[str] = Field(default_factory=list)
+    photographers: List[str] = Field(default_factory=list)
+    programmes: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    total_accessible: int = 0

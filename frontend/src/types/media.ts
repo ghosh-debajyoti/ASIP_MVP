@@ -213,6 +213,15 @@ export interface ExternalMediaExportResponse {
   verified_tags: string[]
 }
 
+export interface MediaFilterOptions {
+  species: string[]
+  locations: string[]
+  photographers: string[]
+  programmes: string[]
+  categories: string[]
+  total_accessible: number
+}
+
 export interface MediaFilterParams {
   search?: string
   category?: string

@@ -2,7 +2,7 @@ import re
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
-from sqlalchemy import or_, and_, desc, asc
+from sqlalchemy import or_, and_, desc, asc, cast, func, Text
 from sqlalchemy.orm import Session, selectinload
 from app.models.media import Media
 from app.models.media_tag import MediaTag
@@ -266,11 +266,100 @@ class MediaService:
             "updated_at": media.updated_at.isoformat() if media.updated_at else "",
         }
 
+    @staticmethod
+    def _escape_like(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    @staticmethod
+    def _normalize_filter_value(value: Optional[str]) -> Optional[str]:
+        clean = (value or "").strip()
+        if not clean or clean.lower() == "all":
+            return None
+        return clean
+
+    @classmethod
+    def get_filter_options(
+        cls,
+        db: Session,
+        user: Optional[User] = None,
+    ) -> Dict[str, Any]:
+        """
+        Derives available filter options strictly from indexed records accessible to the user.
+        Never fabricates or hardcodes sample values.
+        """
+        from app.services.ai.base import ALLOWED_CATEGORIES_MAP
+
+        scoped_query = cls.apply_scope_filter(
+            db.query(
+                Media.id,
+                Media.species_common,
+                Media.species_scientific,
+                Media.location,
+                Media.photographer,
+                Media.programme,
+                Media.ai_categories,
+            ),
+            user,
+        )
+        rows = scoped_query.all()
+
+        def _collect() -> tuple[Dict[str, str], Dict[str, str], Dict[str, str], Dict[str, str], Dict[str, str]]:
+            return {}, {}, {}, {}, {}
+
+        species_map, location_map, photographer_map, programme_map, category_map = _collect()
+        accessible_ids: List[str] = []
+
+        def _add_opt(bucket: Dict[str, str], raw: Optional[str]) -> None:
+            clean = (raw or "").strip()
+            if clean and clean.lower() not in ("not specified", "unknown", "none", "unrecorded"):
+                bucket.setdefault(clean.lower(), clean)
+
+        for row in rows:
+            accessible_ids.append(row.id)
+            _add_opt(species_map, row.species_common)
+            _add_opt(species_map, row.species_scientific)
+            _add_opt(location_map, row.location)
+            _add_opt(photographer_map, row.photographer)
+            _add_opt(programme_map, row.programme)
+            if isinstance(row.ai_categories, list):
+                for cat in row.ai_categories:
+                    if isinstance(cat, dict):
+                        _add_opt(category_map, cat.get("name"))
+
+        if accessible_ids:
+            tag_rows = (
+                db.query(MediaTag.tag_name, MediaTag.tag_category)
+                .filter(
+                    and_(
+                        MediaTag.media_id.in_(accessible_ids),
+                        MediaTag.verification_status.in_(["verified", "approved", "pending"]),
+                    )
+                )
+                .all()
+            )
+            for tag_name, tag_category in tag_rows:
+                clean_tag = (tag_name or "").strip()
+                if not clean_tag:
+                    continue
+                if tag_category == "category" or clean_tag.lower() in ALLOWED_CATEGORIES_MAP:
+                    _add_opt(category_map, clean_tag)
+
+        return {
+            "success": True,
+            "species": sorted(species_map.values(), key=str.lower),
+            "locations": sorted(location_map.values(), key=str.lower),
+            "photographers": sorted(photographer_map.values(), key=str.lower),
+            "programmes": sorted(programme_map.values(), key=str.lower),
+            "categories": sorted(category_map.values(), key=str.lower),
+            "total_accessible": len(accessible_ids),
+        }
+
     @classmethod
     def get_media_list(
         cls,
         db: Session,
         search: Optional[str] = None,
+        category: Optional[str] = None,
         media_type: Optional[str] = None,
         species: Optional[str] = None,
         location: Optional[str] = None,
@@ -291,14 +380,17 @@ class MediaService:
         query = cls.apply_scope_filter(query, user)
 
         # Filters
-        if media_type and media_type.lower() != "all":
-            query = query.filter(Media.media_type == media_type.lower())
+        clean_media_type = cls._normalize_filter_value(media_type)
+        if clean_media_type:
+            query = query.filter(Media.media_type == clean_media_type.lower())
 
-        if review_status and review_status.lower() != "all":
-            query = query.filter(Media.review_status == review_status.lower())
+        clean_review = cls._normalize_filter_value(review_status)
+        if clean_review:
+            query = query.filter(Media.review_status == clean_review.lower())
 
-        if usage_rights and usage_rights.lower() != "all":
-            rights_val = usage_rights.strip().lower()
+        clean_rights = cls._normalize_filter_value(usage_rights)
+        if clean_rights:
+            rights_val = clean_rights.lower()
             if rights_val == "cleared":
                 query = query.filter(
                     and_(Media.usage_rights_status == "cleared", Media.rights_verified_at.isnot(None))
@@ -310,60 +402,125 @@ class MediaService:
                         and_(Media.usage_rights_status == "cleared", Media.rights_verified_at.is_(None)),
                     )
                 )
+            elif rights_val == "unknown":
+                query = query.filter(
+                    or_(
+                        Media.usage_rights_status == "unknown",
+                        Media.usage_rights_status.is_(None),
+                        ~Media.usage_rights_status.in_(
+                            ["cleared", "restricted", "unclear", "pending_verification", "known"]
+                        ),
+                    )
+                )
             else:
                 query = query.filter(Media.usage_rights_status == rights_val)
 
-        if species:
-            s_term = f"%{species.lower()}%"
-            query = query.filter(
-                or_(
-                    Media.species_common.ilike(s_term),
-                    Media.species_scientific.ilike(s_term),
-                )
-            )
-
-        if location:
-            query = query.filter(Media.location.ilike(f"%{location.lower()}%"))
-
-        if photographer:
-            query = query.filter(Media.photographer.ilike(f"%{photographer.lower()}%"))
-
-        if programme:
-            query = query.filter(Media.programme.ilike(f"%{programme.lower()}%"))
-
-        if date_from:
-            query = query.filter(Media.capture_date >= date_from)
-
-        if date_to:
-            query = query.filter(Media.capture_date <= date_to)
-
-        # Global search term
-        if search and search.strip():
-            st = f"%{search.strip().lower()}%"
-            # Subquery for verified tags
-            tag_matches = (
+        clean_category = cls._normalize_filter_value(category)
+        if clean_category:
+            escaped_cat = cls._escape_like(clean_category.lower())
+            cat_tag_matches = (
                 db.query(MediaTag.media_id)
                 .filter(
                     and_(
-                        MediaTag.tag_name.ilike(st),
-                        MediaTag.verification_status.in_(["verified", "approved"]),
+                        MediaTag.tag_name.ilike(escaped_cat, escape="\\"),
+                        MediaTag.verification_status.in_(["verified", "approved", "pending"]),
                     )
                 )
                 .subquery()
             )
-
             query = query.filter(
                 or_(
-                    Media.file_name.ilike(st),
-                    Media.description.ilike(st),
-                    Media.species_common.ilike(st),
-                    Media.species_scientific.ilike(st),
-                    Media.location.ilike(st),
-                    Media.photographer.ilike(st),
-                    Media.programme.ilike(st),
-                    Media.id.in_(tag_matches.select()),
+                    func.coalesce(cast(Media.ai_categories, Text), "").ilike(
+                        f'%"{escaped_cat}"%', escape="\\"
+                    ),
+                    Media.id.in_(cat_tag_matches.select()),
                 )
             )
+
+        clean_species = cls._normalize_filter_value(species)
+        if clean_species:
+            s_term = f"%{cls._escape_like(clean_species.lower())}%"
+            query = query.filter(
+                or_(
+                    Media.species_common.ilike(s_term, escape="\\"),
+                    Media.species_scientific.ilike(s_term, escape="\\"),
+                )
+            )
+
+        clean_location = cls._normalize_filter_value(location)
+        if clean_location:
+            query = query.filter(Media.location.ilike(f"%{cls._escape_like(clean_location.lower())}%", escape="\\"))
+
+        clean_photographer = cls._normalize_filter_value(photographer)
+        if clean_photographer:
+            query = query.filter(
+                Media.photographer.ilike(f"%{cls._escape_like(clean_photographer.lower())}%", escape="\\")
+            )
+
+        clean_programme = cls._normalize_filter_value(programme)
+        if clean_programme:
+            query = query.filter(Media.programme.ilike(f"%{cls._escape_like(clean_programme.lower())}%", escape="\\"))
+
+        clean_date_from = cls._normalize_filter_value(date_from)
+        if clean_date_from:
+            query = query.filter(
+                and_(
+                    Media.capture_date.isnot(None),
+                    Media.capture_date != "",
+                    func.substr(Media.capture_date, 1, 10) >= clean_date_from[:10],
+                )
+            )
+
+        clean_date_to = cls._normalize_filter_value(date_to)
+        if clean_date_to:
+            query = query.filter(
+                and_(
+                    Media.capture_date.isnot(None),
+                    Media.capture_date != "",
+                    func.substr(Media.capture_date, 1, 10) <= clean_date_to[:10],
+                )
+            )
+
+        # Plain-word search across all relevant recorded indexed metadata & tag fields
+        if search and search.strip():
+            tokens = [t.strip() for t in re.split(r"\s+", search.strip()) if t.strip()][:12]
+            token_clauses = []
+            for tok in tokens:
+                st = f"%{cls._escape_like(tok.lower())}%"
+                # Subquery for human-verified and AI-suggested (pending) tags — preserves distinct statuses, never duplicates media rows
+                tag_matches = (
+                    db.query(MediaTag.media_id)
+                    .filter(
+                        and_(
+                            MediaTag.tag_name.ilike(st, escape="\\"),
+                            or_(
+                                MediaTag.verification_status.in_(["verified", "approved"]),
+                                and_(
+                                    MediaTag.tag_source == "ai",
+                                    MediaTag.verification_status == "pending",
+                                ),
+                            ),
+                        )
+                    )
+                    .subquery()
+                )
+                field_ors = [
+                    Media.file_name.ilike(st, escape="\\"),
+                    Media.description.ilike(st, escape="\\"),
+                    Media.species_common.ilike(st, escape="\\"),
+                    Media.species_scientific.ilike(st, escape="\\"),
+                    Media.location.ilike(st, escape="\\"),
+                    Media.photographer.ilike(st, escape="\\"),
+                    Media.programme.ilike(st, escape="\\"),
+                    func.coalesce(cast(Media.keywords, Text), "").ilike(st, escape="\\"),
+                    Media.id.in_(tag_matches.select()),
+                ]
+                if tok.lower() not in ("name", "confidence") and not tok.replace(".", "", 1).isdigit():
+                    field_ors.append(func.coalesce(cast(Media.ai_categories, Text), "").ilike(st, escape="\\"))
+                token_clauses.append(or_(*field_ors))
+
+            if token_clauses:
+                query = query.filter(and_(*token_clauses))
 
         # Total count
         total = query.count()

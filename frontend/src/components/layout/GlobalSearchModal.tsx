@@ -95,7 +95,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
             autoFocus
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search indexed media, species, habitats, categories, or keywords..."
+            placeholder="Search indexed media by filename, description, species, location, photographer, programme, categories, keywords, or tags..."
             className="w-full bg-transparent text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           {query && (

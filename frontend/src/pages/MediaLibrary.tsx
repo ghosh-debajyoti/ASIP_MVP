@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { mediaService } from '../services/media.service'
@@ -45,6 +45,10 @@ export const MediaLibrary: React.FC = () => {
   const [filters, setFilters] = useState<MediaFilterParams>({
     search: searchParams.get('search') || '',
     category: searchParams.get('category') || 'all',
+    species: searchParams.get('species') || 'all',
+    location: searchParams.get('location') || 'all',
+    photographer: searchParams.get('photographer') || 'all',
+    programme: searchParams.get('programme') || 'all',
     mediaType: (searchParams.get('mediaType') as MediaFilterParams['mediaType']) || 'all',
     reviewStatus: (searchParams.get('reviewStatus') as MediaFilterParams['reviewStatus']) || 'all',
     usageRights: (searchParams.get('usageRights') as MediaFilterParams['usageRights']) || 'all',
@@ -67,21 +71,20 @@ export const MediaLibrary: React.FC = () => {
     }
   }, [searchParams]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isCategoryFiltered = Boolean(filters.category && filters.category !== 'all')
-
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['media', filters, isCategoryFiltered],
-    queryFn: () =>
-      mediaService.getMedia({
-        ...filters,
-        pageSize: isCategoryFiltered ? 100 : filters.pageSize,
-        page: isCategoryFiltered ? 1 : filters.page,
-      }),
+    queryKey: ['media', filters],
+    queryFn: () => mediaService.getMedia(filters),
     enabled: isAuthenticated,
     refetchInterval: query => {
       const items = query.state.data?.items || []
       return items.some(item => item.ai_analysis_status === 'processing') ? 3000 : false
     },
+  })
+
+  const { data: filterOptions } = useQuery({
+    queryKey: ['mediaFilterOptions'],
+    queryFn: () => mediaService.getFilterOptions(),
+    enabled: isAuthenticated,
   })
 
   const { data: driveStatus } = useQuery({
@@ -149,6 +152,7 @@ export const MediaLibrary: React.FC = () => {
         if (job.status !== 'syncing') {
           setActiveSyncJobId(null)
           queryClient.invalidateQueries({ queryKey: ['media'] })
+          queryClient.invalidateQueries({ queryKey: ['mediaFilterOptions'] })
           queryClient.invalidateQueries({ queryKey: ['dashboardStats'] })
           refetchVisionStatus()
         }
@@ -165,34 +169,20 @@ export const MediaLibrary: React.FC = () => {
     }
   }, [activeSyncJobId, isAuthenticated, queryClient, refetchVisionStatus])
 
-  const filteredItems = useMemo(() => {
-    const raw = data?.items || []
-    if (!isCategoryFiltered) return raw
-    const target = filters.category!.toLowerCase()
-    return raw.filter(
-      item =>
-        item.ai_categories?.some(c => c.name.toLowerCase() === target) ||
-        item.verified_tags?.some(t => t.toLowerCase() === target) ||
-        item.ai_suggested_tags?.some(t => t.toLowerCase() === target)
-    )
-  }, [data, filters.category, isCategoryFiltered])
-
-  const displayedTotal = isCategoryFiltered ? filteredItems.length : data?.total ?? 0
+  const pagedItems = data?.items || []
+  const displayedTotal = data?.total ?? 0
   const pageSize = filters.pageSize || 12
   const currentPage = filters.page || 1
   const totalPages = Math.max(1, Math.ceil(displayedTotal / pageSize))
-
-  const pagedItems = isCategoryFiltered
-    ? filteredItems.slice((currentPage - 1) * pageSize, currentPage * pageSize)
-    : filteredItems
 
   const handleFilterChange = (newFilters: Partial<MediaFilterParams>) => {
     setFilters(prev => {
       const updated = { ...prev, ...newFilters }
       if ('search' in newFilters) {
-        if (newFilters.search) searchParams.set('search', newFilters.search)
-        else searchParams.delete('search')
-        setSearchParams(searchParams, { replace: true })
+        const nextParams = new URLSearchParams(searchParams)
+        if (newFilters.search?.trim()) nextParams.set('search', newFilters.search.trim())
+        else nextParams.delete('search')
+        setSearchParams(nextParams, { replace: true })
       }
       return updated
     })
@@ -203,6 +193,10 @@ export const MediaLibrary: React.FC = () => {
     setFilters({
       search: '',
       category: 'all',
+      species: 'all',
+      location: 'all',
+      photographer: 'all',
+      programme: 'all',
       mediaType: 'all',
       reviewStatus: 'all',
       usageRights: 'all',
@@ -251,8 +245,12 @@ export const MediaLibrary: React.FC = () => {
   }
 
   const hasFiltersActive = Boolean(
-    filters.search ||
-      isCategoryFiltered ||
+    filters.search?.trim() ||
+      (filters.category && filters.category !== 'all') ||
+      (filters.species && filters.species !== 'all') ||
+      (filters.location && filters.location !== 'all') ||
+      (filters.photographer && filters.photographer !== 'all') ||
+      (filters.programme && filters.programme !== 'all') ||
       (filters.mediaType && filters.mediaType !== 'all') ||
       (filters.reviewStatus && filters.reviewStatus !== 'all') ||
       (filters.usageRights && filters.usageRights !== 'all') ||
@@ -402,6 +400,7 @@ export const MediaLibrary: React.FC = () => {
 
       <MediaFilters
         filters={filters}
+        filterOptions={filterOptions}
         onFilterChange={handleFilterChange}
         onReset={handleResetFilters}
         viewMode={viewMode}

@@ -30,6 +30,45 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   const isVideo = item.media_type === 'video'
   const aiDescription = item.ai_wildlife_metadata?.description || item.description
   const categories = item.ai_categories || []
+  const verifiedTags = item.verified_tags || []
+  const aiSuggestedTags = item.ai_suggested_tags || []
+
+  const TagAndCategorySummary =
+    categories.length > 0 || verifiedTags.length > 0 || aiSuggestedTags.length > 0 ? (
+      <div className="flex flex-wrap gap-1 pt-1">
+        {categories.slice(0, 2).map(cat => (
+          <span
+            key={`cat-${cat.name}`}
+            title="AI-generated category (requires human verification)"
+            className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200"
+          >
+            <Sparkles className="w-2.5 h-2.5 text-cws-navy" />
+            <span>AI category: {cat.name}</span>
+            <span className="text-slate-400">{Math.round(cat.confidence * 100)}%</span>
+          </span>
+        ))}
+        {verifiedTags.slice(0, 2).map(tag => (
+          <span
+            key={`vtag-${tag}`}
+            title="Human-verified tag"
+            className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200"
+          >
+            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+            <span>{tag}</span>
+          </span>
+        ))}
+        {aiSuggestedTags.slice(0, 2).map(tag => (
+          <span
+            key={`aitag-${tag}`}
+            title="AI-suggested tag (unverified — awaiting human review)"
+            className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-amber-50/70 text-amber-800 border border-dashed border-amber-300"
+          >
+            <Sparkles className="w-2.5 h-2.5 text-amber-600" />
+            <span>AI suggested: {tag}</span>
+          </span>
+        ))}
+      </div>
+    ) : null
 
   const Thumbnail = (
     <div className="relative w-full h-full bg-slate-100 flex items-center justify-center overflow-hidden">
@@ -68,12 +107,9 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               <h4 className="font-semibold text-slate-900 text-sm hover:underline truncate">
                 <Link to={`/media/${item.id}`}>{item.species_common || item.file_name}</Link>
               </h4>
-              {categories.slice(0, 2).map(cat => (
-                <Badge key={cat.name} variant="info" size="sm">
-                  {cat.name} · {Math.round(cat.confidence * 100)}%
-                </Badge>
-              ))}
             </div>
+
+            {TagAndCategorySummary}
 
             {aiDescription && (
               <p className="text-xs text-slate-600 line-clamp-1">{aiDescription}</p>
@@ -203,20 +239,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             <p className="text-xs text-slate-400 italic">No description recorded</p>
           )}
 
-          {categories.length > 0 && (
-            <div className="flex flex-wrap gap-1 pt-1">
-              {categories.slice(0, 2).map(cat => (
-                <span
-                  key={cat.name}
-                  className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-700"
-                >
-                  <Sparkles className="w-2.5 h-2.5 text-cws-navy" />
-                  <span>{cat.name}</span>
-                  <span className="text-slate-400">{Math.round(cat.confidence * 100)}%</span>
-                </span>
-              ))}
-            </div>
-          )}
+          {TagAndCategorySummary}
         </div>
 
         <div className="space-y-2 pt-2.5 border-t border-slate-100">
