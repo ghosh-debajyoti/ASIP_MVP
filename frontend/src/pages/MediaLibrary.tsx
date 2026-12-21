@@ -7,7 +7,7 @@ import { MediaFilterParams, MediaItem } from '../types/media'
 import { DriveSyncJobStatus } from '../types/drive'
 import { MediaFilters } from '../components/media/MediaFilters'
 import { MediaCard } from '../components/media/MediaCard'
-import { getOriginalDriveSource } from '../utils/driveSource'
+import { MediaRightsBadges, OriginalDriveLink } from '../components/media/MediaRightsAndSource'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -21,7 +21,6 @@ import {
   ChevronRight,
   ImageOff,
   Lock,
-  ExternalLink,
   Cloud,
   Sparkles,
   FolderOpen,
@@ -538,28 +537,26 @@ export const MediaLibrary: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-              {(() => {
-                const previewSource = getOriginalDriveSource(previewItem)
-                return previewSource.available && previewSource.url ? (
-                  <a
-                    href={previewSource.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
-                  >
-                    <span>Open Original in Google Drive</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                ) : (
-                  <span className="text-xs text-slate-400">
-                    Original Google Drive file unavailable
-                  </span>
-                )
-              })()}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <MediaRightsBadges
+                usageRightsStatus={previewItem.usage_rights_status}
+                externalUseStatus={previewItem.external_use_status}
+                rightsVerified={previewItem.rights_verified}
+                reviewStatus={previewItem.review_status}
+              />
+              <Badge
+                variant={previewItem.review_status === 'verified' ? 'success' : 'warning'}
+                size="sm"
+              >
+                {previewItem.review_status === 'verified' ? 'Verified' : 'Pending Review'}
+              </Badge>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 flex-wrap">
+              <OriginalDriveLink source={previewItem} variant="inline" />
               <Link
                 to={`/media/${previewItem.id}`}
-                className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 ml-auto"
               >
                 Open Full Details
               </Link>

@@ -39,7 +39,8 @@ import { useToast } from '../context/ToastContext'
 import { useAuth } from '../context/AuthContext'
 import { MediaSourceDetails, UsageRightsStatus } from '../types/media'
 import { getOriginalDriveSource } from '../utils/driveSource'
-import { getRightsDisplayMeta, normalizeRightsStatus } from '../utils/rights'
+import { getExternalUseDisplayMeta, getRightsDisplayMeta, normalizeRightsStatus } from '../utils/rights'
+import { MediaRightsBadges } from '../components/media/MediaRightsAndSource'
 
 export const MediaDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -302,11 +303,11 @@ export const MediaDetails: React.FC = () => {
             </>
           ) : (
             <span
-              title={originalSource.reason || 'Original Drive link unavailable'}
+              title={originalSource.reason || 'Original source unavailable'}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 text-xs font-medium cursor-not-allowed"
             >
               <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-              <span>Original File Unavailable</span>
+              <span>Original source unavailable</span>
             </span>
           )}
         </div>
@@ -787,14 +788,20 @@ export const MediaDetails: React.FC = () => {
 
           {/* Usage Rights */}
           {(() => {
-            const rightsMeta = getRightsDisplayMeta(media.usage_rights_status)
+            const rightsMeta = getRightsDisplayMeta(media.usage_rights_status, media.rights_verified)
             const isRightsReviewer = Boolean(
               permissions.canVerifyRights || user?.role === 'admin' || user?.role === 'reviewer'
             )
             const canApproveExternal = Boolean(
               permissions.canApproveExternalUse || user?.role === 'admin' || user?.role === 'reviewer'
             )
-            const extStatus = media.external_use_status || 'blocked'
+            const externalMeta = getExternalUseDisplayMeta(
+              media.usage_rights_status,
+              media.external_use_status,
+              media.rights_verified,
+              media.review_status
+            )
+            const extStatus = externalMeta.status
             const auditItems = rightsHistory?.items || []
 
             const openRightsEditor = () => {
@@ -911,27 +918,13 @@ export const MediaDetails: React.FC = () => {
                   )}
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={rightsMeta.badgeVariant} size="sm">
-                      {rightsMeta.label}
-                    </Badge>
-                    <Badge
-                      variant={
-                        extStatus === 'approved'
-                          ? 'success'
-                          : extStatus === 'not_approved'
-                          ? 'info'
-                          : 'danger'
-                      }
-                      size="sm"
-                    >
-                      {extStatus === 'approved'
-                        ? 'External Use Approved'
-                        : extStatus === 'not_approved'
-                        ? 'Eligible — Awaiting Approval'
-                        : 'External Use Blocked'}
-                    </Badge>
-                  </div>
+                  <MediaRightsBadges
+                    usageRightsStatus={media.usage_rights_status}
+                    externalUseStatus={media.external_use_status}
+                    rightsVerified={media.rights_verified}
+                    reviewStatus={media.review_status}
+                    alwaysShowExternalBadge
+                  />
 
                   {extStatus !== 'approved' && (
                     <Alert

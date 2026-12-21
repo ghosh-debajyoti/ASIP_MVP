@@ -66,7 +66,11 @@ class MediaService:
         if allow_external_https and "." not in host:
             return False
         clean_path = parsed.path.strip("/")
-        if clean_path.lower() in ("x", "invalid", "missing", "unavailable", "none"):
+        segments = [seg.lower() for seg in clean_path.split("/") if seg]
+        if any(
+            seg in ("x", "invalid", "missing", "unavailable", "none", "unknown", "null", "undefined")
+            for seg in segments
+        ):
             return False
         if host in _DRIVE_URL_HOSTS:
             return bool(parsed.query or clean_path)
@@ -134,7 +138,11 @@ class MediaService:
         provider = (raw_provider if raw_provider is not None else "google_drive").strip()
         parent_folder_id = (getattr(media, "parent_folder_id", None) or "").strip() or None
 
-        has_valid_id = bool(drive_file_id and _DRIVE_ID_PATTERN.match(drive_file_id))
+        has_valid_id = bool(
+            drive_file_id
+            and _DRIVE_ID_PATTERN.match(drive_file_id)
+            and drive_file_id.lower() not in ("x", "invalid", "missing", "unavailable", "none", "unknown", "null", "undefined")
+        )
         has_valid_url = cls._is_valid_drive_url(raw_url)
 
         if has_valid_url and (not raw_provider or provider == "google_drive"):

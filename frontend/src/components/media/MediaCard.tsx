@@ -1,8 +1,7 @@
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MediaItem } from '../../types/media'
-import { getOriginalDriveSource } from '../../utils/driveSource'
-import { getRightsDisplayMeta } from '../../utils/rights'
+import { MediaRightsBadges, OriginalDriveLink } from './MediaRightsAndSource'
 import { Badge } from '../ui/Badge'
 import {
   Video,
@@ -14,7 +13,6 @@ import {
   CheckCircle2,
   Clock,
   Sparkles,
-  ExternalLink,
 } from 'lucide-react'
 
 interface MediaCardProps {
@@ -32,8 +30,6 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   const isVideo = item.media_type === 'video'
   const aiDescription = item.ai_wildlife_metadata?.description || item.description
   const categories = item.ai_categories || []
-  const originalSource = getOriginalDriveSource(item)
-  const rightsMeta = getRightsDisplayMeta(item.usage_rights_status)
 
   const Thumbnail = (
     <div className="relative w-full h-full bg-slate-100 flex items-center justify-center overflow-hidden">
@@ -91,13 +87,18 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               <span>•</span>
               <span>{item.capture_date || 'Date unrecorded'}</span>
             </div>
+
+            <MediaRightsBadges
+              usageRightsStatus={item.usage_rights_status}
+              externalUseStatus={item.external_use_status}
+              rightsVerified={item.rights_verified}
+              reviewStatus={item.review_status}
+              className="flex items-center gap-1.5 flex-wrap pt-1"
+            />
           </div>
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-center shrink-0 flex-wrap justify-end">
-          <Badge variant={rightsMeta.badgeVariant} size="sm">
-            {rightsMeta.shortLabel}
-          </Badge>
           <Badge
             variant={
               item.ai_analysis_status === 'completed'
@@ -133,25 +134,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               <Maximize2 className="w-3.5 h-3.5" />
             </button>
           )}
-          {originalSource.available && originalSource.url ? (
-            <a
-              href={originalSource.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Open Original in Google Drive"
-              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-cws-navy px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Open Original</span>
-            </a>
-          ) : (
-            <span
-              title={originalSource.reason || 'Original Drive file unavailable'}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 cursor-not-allowed"
-            >
-              Unavailable
-            </span>
-          )}
+          <OriginalDriveLink source={item} variant="button" />
           <Link
             to={`/media/${item.id}`}
             className="text-xs font-semibold text-slate-800 hover:text-cws-navy px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 transition-colors"
@@ -245,8 +228,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             <span className="shrink-0">{item.capture_date?.substring(0, 10) || 'Unrecorded'}</span>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div className="flex items-center gap-1 flex-wrap">
+          <div className="space-y-2 pt-0.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <Badge
                 variant={
                   item.ai_analysis_status === 'completed'
@@ -263,35 +246,20 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               >
                 AI: {item.ai_analysis_status.replace('_', ' ')}
               </Badge>
-              <Badge variant={rightsMeta.badgeVariant} size="sm">
-                {rightsMeta.label}
-              </Badge>
+              <MediaRightsBadges
+                usageRightsStatus={item.usage_rights_status}
+                externalUseStatus={item.external_use_status}
+                rightsVerified={item.rights_verified}
+                reviewStatus={item.review_status}
+              />
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {originalSource.available && originalSource.url ? (
-                <a
-                  href={originalSource.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Open Original in Google Drive"
-                  aria-label="Open Original in Google Drive"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-cws-navy bg-white hover:bg-slate-50 p-1.5 rounded-lg border border-slate-200 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              ) : (
-                <span
-                  title={originalSource.reason || 'Original Drive link unavailable'}
-                  className="inline-flex items-center text-[10px] font-medium text-slate-400 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 cursor-not-allowed"
-                >
-                  No source
-                </span>
-              )}
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+              <OriginalDriveLink source={item} variant="inline" />
 
               <Link
                 to={`/media/${item.id}`}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-800 hover:text-cws-navy bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-800 hover:text-cws-navy bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors ml-auto"
               >
                 <Eye className="w-3.5 h-3.5" />
                 <span>Details</span>

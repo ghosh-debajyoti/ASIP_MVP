@@ -66,6 +66,7 @@ export function isValidSourceHttpUrl(rawUrl?: string | null): boolean {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
     const host = parsed.hostname.toLowerCase()
     if (!host.includes('.') || host === 'localhost' || host === '127.0.0.1') return false
+    if (host === 'drive.google.com' || host === 'docs.google.com') return false
     const cleanPath = parsed.pathname.replace(/^\/+|\/+$/g, '').toLowerCase()
     return !['x', 'invalid', 'missing', 'unavailable', 'none'].includes(cleanPath)
   } catch {

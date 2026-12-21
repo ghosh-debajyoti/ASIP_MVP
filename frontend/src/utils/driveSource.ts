@@ -9,6 +9,24 @@ export interface ResolvedDriveSource {
 
 const DRIVE_ID_REGEX = /^[A-Za-z0-9_-]{3,128}$/
 const DRIVE_HOSTS = new Set(['drive.google.com', 'docs.google.com'])
+const PLACEHOLDER_DRIVE_TOKENS = new Set([
+  'x',
+  'invalid',
+  'missing',
+  'unavailable',
+  'none',
+  'unknown',
+  'null',
+  'undefined',
+])
+
+export function isValidDriveFileId(driveId?: string | null): boolean {
+  const clean = (driveId || '').trim()
+  if (!clean || PLACEHOLDER_DRIVE_TOKENS.has(clean.toLowerCase())) {
+    return false
+  }
+  return DRIVE_ID_REGEX.test(clean)
+}
 
 export function isValidGoogleDriveUrl(rawUrl?: string | null): boolean {
   if (!rawUrl) return false
@@ -25,7 +43,12 @@ export function isValidGoogleDriveUrl(rawUrl?: string | null): boolean {
       return false
     }
     const cleanPath = parsed.pathname.replace(/^\/+|\/+$/g, '')
-    if (cleanPath.toLowerCase() === 'x' || cleanPath.toLowerCase() === 'invalid' || cleanPath.toLowerCase() === 'missing') {
+    const segments = cleanPath.split('/').filter(Boolean).map(s => s.toLowerCase())
+    if (segments.some(seg => PLACEHOLDER_DRIVE_TOKENS.has(seg))) {
+      return false
+    }
+    const queryId = parsed.searchParams.get('id')
+    if (queryId && PLACEHOLDER_DRIVE_TOKENS.has(queryId.trim().toLowerCase())) {
       return false
     }
     return Boolean(parsed.search || cleanPath)
@@ -40,7 +63,7 @@ export function getOriginalDriveSource(item?: Partial<MediaItem> | null): Resolv
       available: false,
       url: null,
       linkType: 'unavailable',
-      reason: 'Original Google Drive source reference is unavailable.',
+      reason: 'Original source unavailable',
     }
   }
 
@@ -49,7 +72,7 @@ export function getOriginalDriveSource(item?: Partial<MediaItem> | null): Resolv
       available: false,
       url: null,
       linkType: 'unavailable',
-      reason: 'Original Google Drive file ID or link is missing or invalid.',
+      reason: 'Original source unavailable',
     }
   }
 
@@ -65,7 +88,7 @@ export function getOriginalDriveSource(item?: Partial<MediaItem> | null): Resolv
     }
   }
 
-  if (!candidateUrl && driveId && DRIVE_ID_REGEX.test(driveId) && provider === 'google_drive') {
+  if (!candidateUrl && isValidDriveFileId(driveId) && provider === 'google_drive') {
     return {
       available: true,
       url: `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/view`,
@@ -77,6 +100,6 @@ export function getOriginalDriveSource(item?: Partial<MediaItem> | null): Resolv
     available: false,
     url: null,
     linkType: 'unavailable',
-    reason: 'Original Google Drive source reference is missing or invalid.',
+    reason: 'Original source unavailable',
   }
 }

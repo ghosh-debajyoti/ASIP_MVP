@@ -22,6 +22,7 @@ import { Button } from '../components/ui/Button'
 import { Alert } from '../components/ui/Alert'
 import { Skeleton } from '../components/ui/Skeleton'
 import { FactualAnswerPanel } from '../components/facts/FactualAnswerPanel'
+import { MediaRightsBadges, OriginalDriveLink } from '../components/media/MediaRightsAndSource'
 
 export const Dashboard: React.FC = () => {
   const { isAuthenticated, isAuthLoading } = useAuth()
@@ -380,35 +381,66 @@ export const Dashboard: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {recentMedia.map(item => (
-                    <Link
+                    <div
                       key={item.id}
-                      to={`/media/${item.id}`}
-                      className="group rounded-xl border border-slate-200 overflow-hidden hover:border-slate-300 hover:shadow-card transition-all bg-white"
+                      className="group rounded-xl border border-slate-200 overflow-hidden hover:border-slate-300 hover:shadow-card transition-all bg-white flex flex-col"
                     >
-                      <div className="aspect-16/10 bg-slate-100 overflow-hidden">
-                        <img
-                          src={item.thumbnail_url}
-                          alt={item.file_name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <div className="p-3 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 truncate">
-                            {item.species_common || item.file_name}
+                      <Link
+                        to={`/media/${item.id}`}
+                        className="block aspect-16/10 bg-slate-100 overflow-hidden"
+                      >
+                        {item.thumbnail_url ? (
+                          <img
+                            src={item.thumbnail_url}
+                            alt={item.file_name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                            Preview unavailable
                           </div>
-                          <div className="text-[11px] text-slate-400 truncate">
-                            {item.capture_date || 'Date not recorded'}
+                        )}
+                      </Link>
+                      <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <Link
+                              to={`/media/${item.id}`}
+                              className="block text-xs font-semibold text-slate-900 hover:text-cws-navy hover:underline truncate"
+                            >
+                              {item.species_common || item.file_name}
+                            </Link>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {item.capture_date || 'Date not recorded'}
+                            </div>
                           </div>
+                          <Badge
+                            variant={item.review_status === 'verified' ? 'success' : 'warning'}
+                            size="sm"
+                            className="shrink-0"
+                          >
+                            {item.review_status === 'verified' ? 'Verified' : 'Pending Review'}
+                          </Badge>
                         </div>
-                        <Badge
-                          variant={item.review_status === 'verified' ? 'success' : 'warning'}
-                          size="sm"
-                        >
-                          {item.review_status}
-                        </Badge>
+
+                        <MediaRightsBadges
+                          usageRightsStatus={item.usage_rights_status}
+                          externalUseStatus={item.external_use_status}
+                          rightsVerified={item.rights_verified}
+                          reviewStatus={item.review_status}
+                        />
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                          <OriginalDriveLink source={item} variant="inline" />
+                          <Link
+                            to={`/media/${item.id}`}
+                            className="text-[11px] font-semibold text-cws-navy hover:underline ml-auto"
+                          >
+                            Details
+                          </Link>
+                        </div>
                       </div>
-                    </Link>
+                    </div>
                   ))}
                 </div>
               )}

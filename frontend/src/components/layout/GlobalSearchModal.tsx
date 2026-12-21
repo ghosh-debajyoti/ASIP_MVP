@@ -5,7 +5,7 @@ import { searchService } from '../../services/search.service'
 import { MediaItem } from '../../types/media'
 import { FactItem } from '../../types/facts'
 import { Badge } from '../ui/Badge'
-import { getOriginalDriveSource } from '../../utils/driveSource'
+import { MediaRightsBadges, OriginalDriveLink } from '../media/MediaRightsAndSource'
 import { formatDistinctDate, resolveFactSourceLink } from '../../utils/factualAnswer'
 import { FactualAnswerPanel } from '../facts/FactualAnswerPanel'
 
@@ -195,22 +195,27 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                       View in Media Library <ArrowRight className="w-3 h-3" />
                     </button>
                   </div>
-                  <div className="space-y-1">
-                    {mediaResults.map(item => {
-                      const originalSource = getOriginalDriveSource(item)
-                      return (
-                        <div
-                          key={item.id}
-                          onClick={() => handleSelectMedia(item.id)}
-                          className="p-2.5 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 cursor-pointer transition-all flex items-center justify-between gap-3 group"
-                        >
-                          <div className="flex items-center gap-3 overflow-hidden">
-                            <img
-                              src={item.thumbnail_url}
-                              alt={item.file_name}
-                              className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
-                            />
-                            <div className="truncate">
+                  <div className="space-y-2">
+                    {mediaResults.map(item => (
+                      <div
+                        key={item.id}
+                        onClick={() => handleSelectMedia(item.id)}
+                        className="p-3 rounded-xl hover:bg-slate-50 border border-slate-100 hover:border-slate-200 cursor-pointer transition-all space-y-2 group"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 overflow-hidden min-w-0">
+                            {item.thumbnail_url ? (
+                              <img
+                                src={item.thumbnail_url}
+                                alt={item.file_name}
+                                className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-lg bg-slate-100 flex items-center justify-center shrink-0 text-slate-400">
+                                <ImageIcon className="w-5 h-5" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
                               <div className="text-sm font-semibold text-slate-900 group-hover:text-cws-navy truncate">
                                 {item.species_common || item.file_name}
                               </div>
@@ -219,38 +224,30 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                               </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {originalSource.available && originalSource.url ? (
-                              <a
-                                href={originalSource.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={e => e.stopPropagation()}
-                                title="Open Original in Google Drive"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-cws-navy px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 transition-colors"
-                              >
-                                <span>Open Original</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            ) : (
-                              <span
-                                title={originalSource.reason || 'Original Drive file unavailable'}
-                                onClick={e => e.stopPropagation()}
-                                className="inline-flex items-center text-[11px] text-slate-400 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200"
-                              >
-                                Unavailable
-                              </span>
-                            )}
-                            <Badge
-                              variant={item.review_status === 'verified' ? 'success' : 'warning'}
-                              size="sm"
-                            >
-                              {item.review_status === 'verified' ? 'Verified' : 'Pending Review'}
-                            </Badge>
-                          </div>
+                          <Badge
+                            variant={item.review_status === 'verified' ? 'success' : 'warning'}
+                            size="sm"
+                            className="shrink-0"
+                          >
+                            {item.review_status === 'verified' ? 'Verified' : 'Pending Review'}
+                          </Badge>
                         </div>
-                      )
-                    })}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                          <MediaRightsBadges
+                            usageRightsStatus={item.usage_rights_status}
+                            externalUseStatus={item.external_use_status}
+                            rightsVerified={item.rights_verified}
+                            reviewStatus={item.review_status}
+                          />
+                          <OriginalDriveLink
+                            source={item}
+                            variant="button"
+                            stopPropagation
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

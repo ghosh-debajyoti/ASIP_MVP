@@ -15,6 +15,7 @@ import { FactualAnswerResponse } from '../../types/facts'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Alert } from '../ui/Alert'
+import { MediaRightsBadges } from '../media/MediaRightsAndSource'
 import {
   formatDistinctDate,
   getEvidenceStatusMeta,
@@ -260,13 +261,11 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                           >
                             {src.source_type === 'approved_fact' ? 'Approved Fact' : 'Verified Media'}
                           </Badge>
-                          {src.source_type === 'verified_media' && src.usage_rights_status && (
-                            <Badge
-                              variant={src.usage_rights_status === 'cleared' ? 'success' : 'warning'}
-                              size="sm"
-                            >
-                              Rights: {src.usage_rights_status}
-                            </Badge>
+                          {src.source_type === 'verified_media' && (
+                            <MediaRightsBadges
+                              usageRightsStatus={src.usage_rights_status}
+                              externalUseStatus={src.external_use_status}
+                            />
                           )}
                           {src.source_type === 'verified_media' && (
                             <Link
@@ -324,7 +323,11 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-cws-navy hover:underline"
                           >
-                            <span>Open Original Source</span>
+                            <span>
+                              {src.source_type === 'verified_media'
+                                ? 'Open Original in Google Drive'
+                                : 'Open Original Source'}
+                            </span>
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         ) : (
