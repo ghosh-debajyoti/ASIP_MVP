@@ -136,7 +136,11 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
           </label>
           <span className="text-[11px] text-slate-500">
             {hasSelection
-              ? `Scope: ${selectedDocumentNames?.length || selectedFactIds?.length} selected approved source(s)`
+              ? `Scope: ${selectedDocumentNames?.length || selectedFactIds?.length} selected approved source(s)${
+                  selectedDocumentNames && selectedDocumentNames.length > 0
+                    ? ` (${selectedDocumentNames.join(', ')})`
+                    : ''
+                }`
               : 'Scope: All approved sources only (pending, outdated & unknown excluded)'}
           </span>
         </div>
@@ -178,6 +182,11 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                 Grounded Retrieval Only • {result.sources.length} source{result.sources.length === 1 ? '' : 's'}
               </span>
             </div>
+          </div>
+
+          <div className="text-xs text-slate-700 bg-white px-3 py-2 rounded-lg border border-slate-200/80">
+            <span className="font-semibold text-slate-500 mr-1.5">Search Query:</span>
+            <span className="font-medium text-slate-900">"{result.question}"</span>
           </div>
 
           {!result.sufficient_evidence && (

@@ -1,7 +1,7 @@
 import re
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
-from sqlalchemy import or_, and_, desc, asc
+from sqlalchemy import or_, and_, desc, asc, func
 from sqlalchemy.orm import Session, selectinload
 from app.models.fact import Fact
 from app.models.fact_version import FactVersion
@@ -257,16 +257,27 @@ class FactsService:
             excerpt = (getattr(fact, "supporting_excerpt", None) or "").strip() or fact.fact_value
 
             if key not in grouped:
+                attribution_parts = [doc_name]
+                if fact.reporting_period:
+                    attribution_parts.append(fact.reporting_period)
+                if fact.approved_by:
+                    attribution_parts.append(f"Approved by {fact.approved_by}")
+                elif fact.created_by:
+                    attribution_parts.append(f"Submitted by {fact.created_by}")
+
                 grouped[key] = {
                     "document_key": key,
+                    "document_id": fid or fact.id,
                     "source_document_name": doc_name,
                     "source_drive_file_id": fid,
                     "original_url": src_ref["original_url"],
                     "source_available": src_ref["source_available"],
                     "display_url": src_ref["display_url"],
+                    "indexing_status": "indexed",
                     "approval_status": norm_status,
                     "usable_for_answers": norm_status == "approved",
                     "restricted_access": bool(fid and restricted_map.get(fid, False)),
+                    "source_attribution": " · ".join(attribution_parts),
                     "fact_count": 0,
                     "fact_ids": [],
                     "categories": [],
@@ -302,11 +313,23 @@ class FactsService:
         docs = list(grouped.values())
         docs.sort(key=lambda d: (0 if d["usable_for_answers"] else 1, d["source_document_name"].lower()))
         approved_count = sum(1 for d in docs if d["usable_for_answers"])
+        status_breakdown = {
+            "approved": 0,
+            "pending": 0,
+            "outdated": 0,
+            "unapproved": 0,
+            "unknown": 0,
+        }
+        for d in docs:
+            st = d["approval_status"]
+            status_breakdown[st if st in status_breakdown else "unknown"] += 1
+
         return {
             "success": True,
             "documents": docs,
             "approved_count": approved_count,
             "excluded_count": len(docs) - approved_count,
+            "status_breakdown": status_breakdown,
         }
 
     @classmethod
@@ -319,11 +342,32 @@ class FactsService:
         """
         Deterministically extracts grounded factual statements and exact verbatim
         supporting excerpts from a submitted document passage. Never fabricates dates,
-        links, or facts, and always indexes records in Pending review status.
+        links, or facts, skips duplicate already-indexed facts for the same source,
+        and always indexes new records in Pending review status.
         """
         raw_text = (data.get("document_text") or "").strip()
         if len(raw_text) < 10:
             raise ValidationErrorException("Document text must contain at least 10 characters for extraction.")
+
+        clean_doc_name = (data.get("source_document_name") or "").strip()
+        clean_drive_id = (data.get("source_drive_file_id") or "").strip() or None
+
+        existing_query = db.query(Fact).filter(
+            func.lower(Fact.source_document_name) == clean_doc_name.lower()
+        )
+        if clean_drive_id:
+            existing_query = db.query(Fact).filter(
+                or_(
+                    func.lower(Fact.source_document_name) == clean_doc_name.lower(),
+                    Fact.source_drive_file_id == clean_drive_id,
+                )
+            )
+        existing_norm = set()
+        for ef in existing_query.all():
+            for txt in (ef.fact_value, getattr(ef, "supporting_excerpt", None)):
+                clean_existing = re.sub(r"\s+", " ", txt or "").strip().lower()
+                if clean_existing:
+                    existing_norm.add(clean_existing)
 
         raw_sentences = [
             re.sub(r"\s+", " ", seg).strip()
@@ -331,6 +375,7 @@ class FactsService:
         ]
         candidates: List[str] = []
         seen = set()
+        skipped_duplicates = 0
         max_candidates = int(data.get("max_candidates") or 5)
         for sent in raw_sentences:
             if len(sent) < 20:
@@ -339,12 +384,27 @@ class FactsService:
             if low in seen:
                 continue
             seen.add(low)
+            if low in existing_norm:
+                skipped_duplicates += 1
+                continue
             candidates.append(sent)
             if len(candidates) >= max_candidates:
                 break
 
+        if not candidates and skipped_duplicates == 0:
+            normalized_full = re.sub(r"\s+", " ", raw_text).strip()
+            if normalized_full.lower() in existing_norm:
+                skipped_duplicates += 1
+            else:
+                candidates = [normalized_full]
+
         if not candidates:
-            candidates = [re.sub(r"\s+", " ", raw_text)]
+            return {
+                "success": True,
+                "extracted_count": 0,
+                "skipped_duplicates": skipped_duplicates,
+                "items": [],
+            }
 
         now = datetime.now(timezone.utc)
         pub_date = (data.get("source_published_at") or "").strip() or None
@@ -358,11 +418,11 @@ class FactsService:
                 fact = Fact(
                     title=clean_title,
                     fact_value=sentence,
-                    description=f"Extracted verbatim excerpt from {data['source_document_name']}.",
+                    description=f"Extracted verbatim excerpt from {clean_doc_name}.",
                     category=data["category"],
                     reporting_period=data["reporting_period"],
-                    source_document_name=data["source_document_name"],
-                    source_drive_file_id=(data.get("source_drive_file_id") or "").strip() or None,
+                    source_document_name=clean_doc_name,
+                    source_drive_file_id=clean_drive_id,
                     source_url=source_url,
                     source_published_at=pub_date,
                     source_modified_at=mod_dt,
@@ -375,22 +435,23 @@ class FactsService:
                 created_facts.append(fact)
 
             db.flush()
-            db.add(
-                ActivityLog(
-                    user_id=user.id,
-                    user_name=user.full_name,
-                    user_role=user.role.capitalize(),
-                    action="fact_extracted",
-                    action_label="Extracted pending facts from source document",
-                    entity_type="fact",
-                    entity_id=created_facts[0].id,
-                    entity_title=data["source_document_name"],
-                    details=(
-                        f"Extracted {len(created_facts)} sourced statement(s) in pending status from "
-                        f"'{data['source_document_name']}'."
-                    ),
+            if created_facts:
+                db.add(
+                    ActivityLog(
+                        user_id=user.id,
+                        user_name=user.full_name,
+                        user_role=user.role.capitalize(),
+                        action="fact_extracted",
+                        action_label="Extracted pending facts from source document",
+                        entity_type="fact",
+                        entity_id=created_facts[0].id,
+                        entity_title=clean_doc_name,
+                        details=(
+                            f"Extracted {len(created_facts)} sourced statement(s) in pending status from "
+                            f"'{clean_doc_name}' ({skipped_duplicates} duplicate(s) skipped)."
+                        ),
+                    )
                 )
-            )
             db.commit()
             for fact in created_facts:
                 db.refresh(fact)
@@ -401,6 +462,7 @@ class FactsService:
         return {
             "success": True,
             "extracted_count": len(created_facts),
+            "skipped_duplicates": skipped_duplicates,
             "items": [cls.serialize_fact(f) for f in created_facts],
         }
 

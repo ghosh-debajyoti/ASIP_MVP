@@ -167,14 +167,17 @@ class FactualAnswerResponse(BaseModel):
 
 class FactSourceDocumentSummary(BaseModel):
     document_key: str
+    document_id: str
     source_document_name: str
     source_drive_file_id: Optional[str] = None
     original_url: Optional[str] = None
     source_available: bool = False
     display_url: str = "Original source unavailable"
+    indexing_status: str = "indexed"
     approval_status: str = "unknown"
     usable_for_answers: bool = False
     restricted_access: bool = False
+    source_attribution: Optional[str] = None
     fact_count: int = 0
     fact_ids: List[str] = Field(default_factory=list)
     categories: List[str] = Field(default_factory=list)
@@ -195,6 +198,7 @@ class FactSourceDocumentsResponse(BaseModel):
     documents: List[FactSourceDocumentSummary] = Field(default_factory=list)
     approved_count: int = 0
     excluded_count: int = 0
+    status_breakdown: dict[str, int] = Field(default_factory=dict)
 
 
 class FactExtractRequest(BaseModel):
@@ -212,6 +216,7 @@ class FactExtractRequest(BaseModel):
 class FactExtractResponse(BaseModel):
     success: bool = True
     extracted_count: int = 0
+    skipped_duplicates: int = 0
     items: List[FactItemResponse] = Field(default_factory=list)
     recommended_evidence: Optional[str] = None
     generated_by: str = "grounded_archive_retrieval"

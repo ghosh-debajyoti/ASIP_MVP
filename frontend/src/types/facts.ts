@@ -107,14 +107,17 @@ export interface FactualAnswerResponse {
 
 export interface FactSourceDocumentSummary {
   document_key: string
+  document_id?: string
   source_document_name: string
   source_drive_file_id?: string | null
   original_url?: string | null
   source_available: boolean
   display_url: string
+  indexing_status?: string
   approval_status: FactStatus
   usable_for_answers: boolean
   restricted_access: boolean
+  source_attribution?: string | null
   fact_count: number
   fact_ids: string[]
   categories: string[]
@@ -135,6 +138,7 @@ export interface FactSourceDocumentsResponse {
   documents: FactSourceDocumentSummary[]
   approved_count: number
   excluded_count: number
+  status_breakdown?: Record<string, number>
 }
 
 export interface FactCreatePayload {
@@ -167,5 +171,6 @@ export interface FactExtractPayload {
 export interface FactExtractResponse {
   success: boolean
   extracted_count: number
+  skipped_duplicates?: number
   items: FactItem[]
 }

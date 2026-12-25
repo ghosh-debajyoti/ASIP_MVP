@@ -7,8 +7,8 @@ import {
   FileText,
   Lock,
   Plus,
+  RefreshCw,
   Search,
-  ShieldAlert,
   Calendar,
 } from 'lucide-react'
 import { factsService } from '../services/facts.service'
@@ -21,6 +21,10 @@ import {
   FactStatus,
 } from '../types/facts'
 import { FactualAnswerPanel } from '../components/facts/FactualAnswerPanel'
+import {
+  APPROVAL_BADGE_MAP,
+  SourceDocumentsPanel,
+} from '../components/facts/SourceDocumentsPanel'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -30,17 +34,6 @@ import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { Skeleton } from '../components/ui/Skeleton'
 import { formatDistinctDate, resolveFactSourceLink } from '../utils/factualAnswer'
-
-const APPROVAL_BADGE_MAP: Record<
-  FactStatus,
-  { label: string; variant: 'success' | 'warning' | 'danger' | 'neutral' }
-> = {
-  approved: { label: 'Approved Source', variant: 'success' },
-  pending: { label: 'Pending Review (Excluded)', variant: 'warning' },
-  outdated: { label: 'Outdated (Excluded)', variant: 'neutral' },
-  unapproved: { label: 'Unapproved (Excluded)', variant: 'danger' },
-  unknown: { label: 'Approval Unknown (Excluded)', variant: 'warning' },
-}
 
 export const FactLookup: React.FC = () => {
   const { isAuthenticated, isAuthLoading, user, permissions } = useAuth()
@@ -78,6 +71,7 @@ export const FactLookup: React.FC = () => {
     data: docsData,
     isLoading: docsLoading,
     isError: docsError,
+    error: docsErrorObj,
     refetch: refetchDocs,
   } = useQuery({
     queryKey: ['factSourceDocuments'],
@@ -89,6 +83,7 @@ export const FactLookup: React.FC = () => {
     data: factsData,
     isLoading: factsLoading,
     isError: factsError,
+    error: factsErrorObj,
     refetch: refetchFacts,
   } = useQuery({
     queryKey: ['factsList', registerSearch, registerCategory, registerStatus, isViewer],
@@ -115,7 +110,12 @@ export const FactLookup: React.FC = () => {
 
   const quickQueries = useMemo<string[]>(() => {
     const prompts: string[] = []
-    for (const doc of approvedDocs.slice(0, 3)) {
+    const prioritized =
+      selectedDocs.length > 0
+        ? approvedDocs.filter(doc => selectedDocs.includes(doc.source_document_name))
+        : approvedDocs.slice(0, 3)
+
+    for (const doc of prioritized.slice(0, 3)) {
       const firstPeriod = doc.reporting_periods[0]
       prompts.push(
         firstPeriod
@@ -124,7 +124,7 @@ export const FactLookup: React.FC = () => {
       )
     }
     return prompts
-  }, [approvedDocs])
+  }, [approvedDocs, selectedDocs])
 
   const toggleDocSelection = (docName: string) => {
     setSelectedDocs(prev =>
@@ -196,10 +196,19 @@ export const FactLookup: React.FC = () => {
         source_modified_at: extractForm.source_modified_at.trim() || undefined,
         max_candidates: 5,
       })
+      const skippedCount = res.skipped_duplicates ?? 0
+      const duplicateNote =
+        skippedCount > 0 ? ` (${skippedCount} duplicate statement(s) skipped)` : ''
       showToast({
-        type: 'success',
-        title: 'Facts Extracted (Pending Approval)',
-        message: `Indexed ${res.extracted_count} candidate statement(s) with verbatim excerpts. A separate reviewer must approve them before use in answers.`,
+        type: res.extracted_count > 0 ? 'success' : 'warning',
+        title:
+          res.extracted_count > 0
+            ? 'Facts Extracted (Pending Approval)'
+            : 'No New Statements Indexed',
+        message:
+          res.extracted_count > 0
+            ? `Indexed ${res.extracted_count} candidate statement(s) with verbatim excerpts${duplicateNote}. A separate reviewer must approve them before use in answers.`
+            : `All ${skippedCount} extracted statement(s) already exist in this document index.`,
       })
       setShowExtractModal(false)
       setExtractForm({
@@ -296,117 +305,17 @@ export const FactLookup: React.FC = () => {
               unchecked to search all approved archive sources.
             </p>
 
-            {docsLoading ? (
-              <div className="space-y-2">
-                {[1, 2, 3].map(i => (
-                  <Skeleton key={i} className="h-20 rounded-xl" />
-                ))}
-              </div>
-            ) : docsError ? (
-              <Alert variant="error" title="Unable to load source documents">
-                Failed to retrieve indexed source documents from backend API.
-              </Alert>
-            ) : approvedDocs.length === 0 ? (
-              <Alert variant="warning" title="No Approved Source Documents">
-                No documents are currently approved for factual answering. Queries will return an
-                explicit uncertainty response until an authorized reviewer approves sourced facts.
-              </Alert>
-            ) : (
-              <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                {approvedDocs.map(doc => {
-                  const checked = selectedDocs.includes(doc.source_document_name)
-                  const srcLink = resolveFactSourceLink(doc)
-                  return (
-                    <label
-                      key={doc.document_key}
-                      className={`block p-3 rounded-xl border cursor-pointer transition-colors space-y-1.5 ${
-                        checked
-                          ? 'bg-cws-navy-50/50 border-cws-navy'
-                          : 'bg-white border-slate-200 hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleDocSelection(doc.source_document_name)}
-                          className="mt-0.5 rounded border-slate-300 text-cws-navy focus:ring-cws-navy/20"
-                        />
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="text-xs font-semibold text-slate-900 leading-snug">
-                            {doc.source_document_name}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant="success" size="sm">
-                              Approved
-                            </Badge>
-                            <span className="text-[11px] text-slate-500">
-                              {doc.fact_count} fact{doc.fact_count === 1 ? '' : 's'}
-                            </span>
-                            {doc.restricted_access && (
-                              <Badge variant="danger" size="sm">
-                                Restricted Source
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
-                            <span>Source Date: {doc.display_publication_date}</span>
-                            {srcLink.available && srcLink.url ? (
-                              <a
-                                href={srcLink.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={e => e.stopPropagation()}
-                                className="inline-flex items-center gap-1 text-cws-navy font-medium hover:underline"
-                              >
-                                <span>Original</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            ) : (
-                              <span className="text-amber-700">Original source unavailable</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </label>
-                  )
-                })}
-              </div>
-            )}
-
-            {/* Non-approved excluded documents notice for Staff / Reviewers / Admins */}
-            {!isViewer && excludedDocs.length > 0 && (
-              <div className="pt-3 border-t border-slate-200 space-y-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-800">
-                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Excluded from Answers ({excludedDocs.length})</span>
-                </div>
-                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                  {excludedDocs.map(doc => {
-                    const statusMeta =
-                      APPROVAL_BADGE_MAP[doc.approval_status] || APPROVAL_BADGE_MAP.unknown
-                    return (
-                      <div
-                        key={doc.document_key}
-                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1 text-xs opacity-85"
-                      >
-                        <div className="font-medium text-slate-700 truncate">
-                          {doc.source_document_name}
-                        </div>
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <Badge variant={statusMeta.variant} size="sm">
-                            {statusMeta.label}
-                          </Badge>
-                          <span className="text-[10px] text-slate-400">
-                            {doc.fact_count} fact{doc.fact_count === 1 ? '' : 's'}
-                          </span>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
+            <SourceDocumentsPanel
+              approvedDocs={approvedDocs}
+              excludedDocs={excludedDocs}
+              selectedDocs={selectedDocs}
+              isLoading={docsLoading}
+              isError={docsError}
+              errorMessage={(docsErrorObj as Error)?.message}
+              isViewer={Boolean(isViewer)}
+              onToggleDoc={toggleDocSelection}
+              onRetry={() => refetchDocs()}
+            />
           </CardContent>
         </Card>
 
@@ -423,10 +332,21 @@ export const FactLookup: React.FC = () => {
                 or cite pending, outdated, or unapproved sources.
               </p>
             </div>
-            <Badge variant={selectedDocs.length > 0 ? 'info' : 'neutral'} size="sm">
+            <Badge
+              variant={
+                selectedDocs.length > 0 ? 'info' : docsError ? 'danger' : 'neutral'
+              }
+              size="sm"
+            >
               {selectedDocs.length > 0
                 ? `${selectedDocs.length} Selected`
-                : `${approvedDocs.length} Approved Doc${approvedDocs.length === 1 ? '' : 's'}`}
+                : docsLoading
+                  ? 'Loading Sources...'
+                  : docsError
+                    ? 'Sources Unavailable'
+                    : `${docsData?.approved_count ?? approvedDocs.length} Approved Doc${
+                        (docsData?.approved_count ?? approvedDocs.length) === 1 ? '' : 's'
+                      }`}
             </Badge>
           </CardHeader>
           <CardContent>
@@ -499,7 +419,21 @@ export const FactLookup: React.FC = () => {
             </div>
           ) : factsError ? (
             <Alert variant="error" title="Unable to load facts register">
-              Failed to load indexed facts from the backend API.
+              <div className="space-y-2.5">
+                <p className="text-xs">
+                  {(factsErrorObj as Error)?.message ||
+                    'Failed to load indexed facts from the backend API.'}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => refetchFacts()}
+                  leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                >
+                  Retry Loading Register
+                </Button>
+              </div>
             </Alert>
           ) : !factsData || factsData.items.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">

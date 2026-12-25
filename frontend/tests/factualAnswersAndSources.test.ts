@@ -143,6 +143,7 @@ test('Milestone 2 FactualAnswerPanel renders supported evidence, source attribut
     'aria-label="Fact lookup query"',
     'Search Facts',
     'Scope: 2 selected approved source(s)',
+    'Search Query:',
     'What does Western Ghats Monograph #14 report?',
     'Verified Answer (Approved Sources Only)',
     'Western Ghats Tiger Baseline 2024',
@@ -186,15 +187,148 @@ test('Milestone 2 FactualAnswerPanel renders supported evidence, source attribut
   assert.equal(uncertainHtml.includes('Verified Answer (Approved Sources Only)'), false)
 })
 
+test('Milestone 2 SourceDocumentsPanel covers loading, error+retry, empty, and approved/excluded states', async () => {
+  const { SourceDocumentsPanel } = await import('../src/components/facts/SourceDocumentsPanel')
+
+  const loadingHtml = renderToStaticMarkup(
+    React.createElement(SourceDocumentsPanel, {
+      approvedDocs: [],
+      excludedDocs: [],
+      selectedDocs: [],
+      isLoading: true,
+      isError: false,
+      isViewer: false,
+      onToggleDoc: () => {},
+      onRetry: () => {},
+    })
+  )
+  assert.equal(loadingHtml.includes('Loading indexed source documents...'), true)
+
+  const errorHtml = renderToStaticMarkup(
+    React.createElement(SourceDocumentsPanel, {
+      approvedDocs: [],
+      excludedDocs: [],
+      selectedDocs: [],
+      isLoading: false,
+      isError: true,
+      errorMessage: "Fact with identifier 'documents' was not found.",
+      isViewer: false,
+      onToggleDoc: () => {},
+      onRetry: () => {},
+    })
+  )
+  assert.equal(errorHtml.includes('Unable to load source documents'), true)
+  assert.equal(errorHtml.includes('Fact with identifier &#x27;documents&#x27; was not found.'), true)
+  assert.equal(errorHtml.includes('Retry Loading Sources'), true)
+  assert.equal(errorHtml.includes('No Approved Source Documents'), false)
+
+  const emptyHtml = renderToStaticMarkup(
+    React.createElement(SourceDocumentsPanel, {
+      approvedDocs: [],
+      excludedDocs: [],
+      selectedDocs: [],
+      isLoading: false,
+      isError: false,
+      isViewer: true,
+      onToggleDoc: () => {},
+      onRetry: () => {},
+    })
+  )
+  assert.equal(
+    emptyHtml.includes(
+      'No approved source documents are currently available. Approve an eligible document before searching its facts.'
+    ),
+    true
+  )
+
+  const successHtml = renderToStaticMarkup(
+    React.createElement(SourceDocumentsPanel, {
+      approvedDocs: [
+        {
+          document_key: 'approved-doc-1',
+          document_id: 'approved-doc-1',
+          source_document_name: 'Western Ghats Tiger Baseline 2024',
+          approval_status: 'approved',
+          indexing_status: 'indexed',
+          usable_for_answers: true,
+          restricted_access: false,
+          fact_count: 3,
+          fact_ids: ['fact-1', 'fact-2', 'fact-3'],
+          source_provider: 'google_drive',
+          source_drive_file_id: '1ApprovedTigerDoc2024',
+          source_url: 'https://drive.google.com/file/d/1ApprovedTigerDoc2024/view',
+          original_url: 'https://drive.google.com/file/d/1ApprovedTigerDoc2024/view',
+          source_available: true,
+          display_url: 'https://drive.google.com/file/d/1ApprovedTigerDoc2024/view',
+          source_attribution: 'Conservation • 2024 Field Season',
+          source_published_at: '2024-10-12',
+          display_publication_date: '2024-10-12',
+          source_modified_at: null,
+          display_modified_date: 'Date unavailable',
+        },
+      ],
+      excludedDocs: [
+        {
+          document_key: 'pending-doc-2',
+          document_id: 'pending-doc-2',
+          source_document_name: 'Draft Elephant Corridor Notes',
+          approval_status: 'pending',
+          indexing_status: 'indexed',
+          usable_for_answers: false,
+          restricted_access: false,
+          fact_count: 1,
+          fact_ids: ['fact-5'],
+          source_provider: 'google_drive',
+          source_drive_file_id: null,
+          source_url: null,
+          original_url: null,
+          source_available: false,
+          display_url: 'Original source unavailable',
+          source_attribution: null,
+          source_published_at: null,
+          display_publication_date: 'Date unavailable',
+          source_modified_at: null,
+          display_modified_date: 'Date unavailable',
+        },
+      ],
+      selectedDocs: ['Western Ghats Tiger Baseline 2024'],
+      isLoading: false,
+      isError: false,
+      isViewer: false,
+      onToggleDoc: () => {},
+      onRetry: () => {},
+    })
+  )
+  for (const expected of [
+    'Western Ghats Tiger Baseline 2024',
+    'Approved',
+    'Indexed',
+    '3 facts',
+    'Conservation • 2024 Field Season',
+    'Source Date: 2024-10-12',
+    'Excluded from Answers (1)',
+    'Draft Elephant Corridor Notes',
+    'Pending Review (Excluded)',
+  ]) {
+    assert.equal(successHtml.includes(expected), true, `Missing SourceDocumentsPanel text: ${expected}`)
+  }
+})
+
 test('Milestone 2 FactLookup route and navigation links are integrated cleanly into prototype', () => {
   const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8')
   const sidebarSource = fs.readFileSync(path.resolve(process.cwd(), 'src/components/layout/Sidebar.tsx'), 'utf-8')
   const factLookupSource = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/FactLookup.tsx'), 'utf-8')
+  const panelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/facts/SourceDocumentsPanel.tsx'),
+    'utf-8'
+  )
 
   assert.equal(appSource.includes('/facts'), true)
   assert.equal(appSource.includes('FactLookup'), true)
   assert.equal(sidebarSource.includes('/facts'), true)
   assert.equal(sidebarSource.includes('Fact Lookup'), true)
-  assert.equal(factLookupSource.includes('Approved Source'), true)
-  assert.equal(factLookupSource.includes('Excluded'), true)
+  assert.equal(factLookupSource.includes('SourceDocumentsPanel'), true)
+  assert.equal(factLookupSource.includes('Sources Unavailable'), true)
+  assert.equal(panelSource.includes('Approved Source'), true)
+  assert.equal(panelSource.includes('Excluded'), true)
 })

@@ -348,3 +348,237 @@ def test_milestone2_conflicting_approved_facts_and_ai_unverified_exclusion(
     assert ai_qa.json()["evidence_status"] == "insufficient_evidence"
     assert ai_qa.json()["sufficiency_reason"] == "only_unverified_ai_or_media"
     assert ai_qa.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+
+
+def test_milestone2_source_documents_breakdown_empty_state_and_deduplication(
+    client, editor_headers, reviewer_headers, viewer_headers
+):
+    """
+    Covers:
+    - Valid empty response (HTTP 200) with zero status counts when no documents are indexed.
+    - Schema-backed source document fields (document_id, indexing_status, source_attribution,
+      and status_breakdown).
+    - Re-indexing deduplication in POST /api/facts/extract without creating duplicate facts.
+    """
+    empty_res = client.get("/api/facts/documents", headers=editor_headers)
+    assert empty_res.status_code == 200
+    empty_body = empty_res.json()
+    assert empty_body["documents"] == []
+    assert empty_body["approved_count"] == 0
+    assert empty_body["excluded_count"] == 0
+    assert empty_body["status_breakdown"] == {
+        "approved": 0,
+        "pending": 0,
+        "outdated": 0,
+        "unapproved": 0,
+        "unknown": 0,
+    }
+
+    base_payload = {
+        "source_document_name": "Kudremukh Mammal Transect Monograph 2024",
+        "reporting_period": "2024 Annual Survey",
+        "category": "Species",
+        "source_drive_file_id": "1KudremukhMonograph2024",
+        "source_url": "https://drive.google.com/file/d/1KudremukhMonograph2024/view",
+        "source_published_at": "2024-08-20",
+        "document_text": (
+            "Lion-tailed macaque troops occupied evergreen canopy blocks at 900m elevation. "
+            "Malabar giant squirrel nests were logged along perennial stream corridors."
+        ),
+    }
+    first_extract = client.post("/api/facts/extract", json=base_payload, headers=editor_headers)
+    assert first_extract.status_code == 201, first_extract.text
+    first_data = first_extract.json()
+    assert first_data["extracted_count"] == 2
+    assert first_data["skipped_duplicates"] == 0
+
+    # Partial overlap re-index: skips 1 existing statement, inserts only 1 new statement
+    partial_extract = client.post(
+        "/api/facts/extract",
+        json={
+            **base_payload,
+            "document_text": (
+                "Lion-tailed macaque troops occupied evergreen canopy blocks at 900m elevation. "
+                "King cobra sightings occurred across riparian bamboo patches."
+            ),
+        },
+        headers=editor_headers,
+    )
+    assert partial_extract.status_code == 201, partial_extract.text
+    partial_data = partial_extract.json()
+    assert partial_data["extracted_count"] == 1
+    assert partial_data["skipped_duplicates"] == 1
+
+    # Complete duplicate re-index inserts 0 rows
+    dup_extract = client.post("/api/facts/extract", json=base_payload, headers=editor_headers)
+    assert dup_extract.status_code == 201, dup_extract.text
+    dup_data = dup_extract.json()
+    assert dup_data["extracted_count"] == 0
+    assert dup_data["skipped_duplicates"] == 2
+
+    macaque_id = first_data["items"][0]["id"]
+    squirrel_id = first_data["items"][1]["id"]
+    assert client.post(f"/api/facts/{macaque_id}/approve", headers=reviewer_headers).status_code == 200
+    assert client.post(f"/api/facts/{squirrel_id}/mark-outdated", headers=reviewer_headers).status_code == 200
+
+    docs_res = client.get("/api/facts/documents", headers=editor_headers)
+    assert docs_res.status_code == 200
+    docs_body = docs_res.json()
+    assert docs_body["approved_count"] == 1
+    assert docs_body["excluded_count"] == 2
+    assert docs_body["status_breakdown"] == {
+        "approved": 1,
+        "pending": 1,
+        "outdated": 1,
+        "unapproved": 0,
+        "unknown": 0,
+    }
+    approved_doc = next(d for d in docs_body["documents"] if d["approval_status"] == "approved")
+    assert approved_doc["document_id"]
+    assert approved_doc["indexing_status"] == "indexed"
+    assert approved_doc["source_attribution"]
+    assert "Kudremukh Mammal Transect Monograph 2024" in approved_doc["source_document_name"]
+
+    viewer_docs = client.get("/api/facts/documents", headers=viewer_headers).json()
+    assert viewer_docs["approved_count"] == 1
+    assert viewer_docs["excluded_count"] == 0
+    assert viewer_docs["status_breakdown"]["approved"] == 1
+    assert viewer_docs["status_breakdown"]["pending"] == 0
+
+
+def test_milestone2_runnable_selected_sample_search_demonstration(
+    client, db_session, viewer_headers, editor_headers
+):
+    """
+    Demonstrates the complete ASIP Fact Lookup workflow on an isolated DB fixture
+    matching the approved sample institutional records:
+    - Lists approved source documents and confirms explicit Approved status.
+    - Selects 'Western Ghats Carnivore Metapopulation Technical Monograph #14' and queries it.
+    - Verifies query echo, retrieved factual answer, source document name, verbatim excerpt,
+      approval status, approver, Drive link, and source date metadata.
+    - Confirms selected-document scope isolation, pending document exclusion, and
+      insufficient-evidence handling for unsupported questions.
+    """
+    from datetime import datetime, timezone
+
+    monograph_fact = Fact(
+        id="demo-fact-004",
+        title="Camera Trap Effort in Western Ghats Ecological Corridors",
+        fact_value="22,400+ trap-nights logged in fragmented corridors between Nagarahole, Wayanad, and Bandipur.",
+        description="Systematic photo-capture census monitoring tiger, leopard, and large herbivore movement across highway choke points.",
+        category="Statistics",
+        reporting_period="November 2022 – May 2023 Survey Season",
+        source_document_name="Western Ghats Carnivore Metapopulation Technical Monograph #14",
+        source_drive_file_id="1N6wV5U_camtrap_effort_monograph_14",
+        source_url="https://drive.google.com/file/d/1N6wV5U_camtrap_effort_monograph_14/view",
+        supporting_excerpt="22,400+ trap-nights logged in fragmented corridors between Nagarahole, Wayanad, and Bandipur.",
+        source_published_at="2023-08-15",
+        approval_status="approved",
+        approved_by="Dr. V. Menon (Lead Ecologist)",
+        approved_at=datetime(2023, 9, 1, 11, 45, tzinfo=timezone.utc),
+        created_by="Dr. V. Menon",
+    )
+    trust_deed_fact = Fact(
+        id="demo-fact-007",
+        title="Institutional Founding & Non-Profit Registration Year",
+        fact_value="Centre for Wildlife Studies established in 1984 as a registered non-profit trust dedicated to wildlife research and conservation.",
+        category="Organisation",
+        reporting_period="Permanent Institutional Baseline",
+        source_document_name="CWS Trust Deed and Institutional Bylaws (Restated 2021)",
+        source_drive_file_id="1R3sS2R_cws_trust_bylaws_official",
+        source_url="https://drive.google.com/file/d/1R3sS2R_cws_trust_bylaws_official/view",
+        approval_status="approved",
+        approved_by="Trustee Board",
+    )
+    pending_fact = Fact(
+        id="demo-fact-005",
+        title="Ex-Gratia Compensation Payout Velocity (Average Duration)",
+        fact_value="Average payout assistance turnaround reduced to 64 days compared to baseline of 180+ days.",
+        category="Statistics",
+        reporting_period="Calendar Year 2024 Q1 Audit",
+        source_document_name="Wild Seve Operational Metrics & Audit Brief Q1-2024",
+        source_drive_file_id="1P5vU4T_wild_seve_q1_2024_audit",
+        source_url="https://drive.google.com/file/d/1P5vU4T_wild_seve_q1_2024_audit/view",
+        approval_status="pending",
+    )
+    db_session.add_all([monograph_fact, trust_deed_fact, pending_fact])
+    db_session.commit()
+
+    # 1. User opens Fact Lookup and views available approved source documents
+    docs_res = client.get("/api/facts/documents", headers=viewer_headers)
+    assert docs_res.status_code == 200
+    docs = docs_res.json()
+    assert docs["approved_count"] == 2
+    assert all(d["approval_status"] == "approved" for d in docs["documents"])
+    monograph_doc = next(
+        d
+        for d in docs["documents"]
+        if d["source_document_name"] == "Western Ghats Carnivore Metapopulation Technical Monograph #14"
+    )
+    assert monograph_doc["usable_for_answers"] is True
+
+    # 2. User selects that approved sample doc and submits a factual query
+    selected_name = "Western Ghats Carnivore Metapopulation Technical Monograph #14"
+    search_res = client.post(
+        "/api/facts/ask",
+        json={
+            "question": "What does the approved document say about camera trap effort?",
+            "selected_document_names": [selected_name],
+            "include_verified_media": False,
+        },
+        headers=viewer_headers,
+    )
+    assert search_res.status_code == 200
+    body = search_res.json()
+    assert body["question"] == "What does the approved document say about camera trap effort?"
+    assert body["evidence_status"] == "supported"
+    assert body["sufficient_evidence"] is True
+    assert "22,400+ trap-nights logged" in body["answer_summary"]
+    assert len(body["sources"]) == 1
+    src = body["sources"][0]
+    assert src["title"] == selected_name
+    assert src["approval_status"] == "approved"
+    assert src["approved_by"] == "Dr. V. Menon (Lead Ecologist)"
+    assert "22,400+ trap-nights logged" in src["supporting_excerpt"]
+    assert src["display_publication_date"] == "2023-08-15"
+    assert src["original_url"] == "https://drive.google.com/file/d/1N6wV5U_camtrap_effort_monograph_14/view"
+
+    # 3. Selected document scope prevents citing other approved documents outside selection
+    out_of_scope_res = client.post(
+        "/api/facts/ask",
+        json={
+            "question": "When was Centre for Wildlife Studies established?",
+            "selected_document_names": [selected_name],
+            "include_verified_media": False,
+        },
+        headers=viewer_headers,
+    )
+    assert out_of_scope_res.status_code == 200
+    assert out_of_scope_res.json()["sufficient_evidence"] is False
+    assert out_of_scope_res.json()["evidence_status"] == "no_evidence_found"
+
+    # 4. Pending/unapproved source cannot support an answer
+    pending_res = client.post(
+        "/api/facts/ask",
+        json={"question": "What is the Ex-Gratia payout turnaround in Q1 2024?", "include_verified_media": False},
+        headers=editor_headers,
+    )
+    assert pending_res.status_code == 200
+    assert pending_res.json()["sufficient_evidence"] is False
+    assert pending_res.json()["evidence_status"] == "insufficient_evidence"
+    assert pending_res.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+
+    # 5. Unsupported question returns explicit insufficient-evidence response
+    unsupported_res = client.post(
+        "/api/facts/ask",
+        json={
+            "question": "What is the winter emperor penguin colony count in Antarctica?",
+            "selected_document_names": [selected_name],
+            "include_verified_media": False,
+        },
+        headers=viewer_headers,
+    )
+    assert unsupported_res.status_code == 200
+    assert unsupported_res.json()["sufficient_evidence"] is False
+    assert unsupported_res.json()["evidence_status"] == "no_evidence_found"
+    assert unsupported_res.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
