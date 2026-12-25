@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { cn } from '../../utils/cn'
 import { useAuth } from '../../context/AuthContext'
+import { BrandLogo } from '../ui/BrandLogo'
 
 interface SidebarProps {
   isMobileOpen: boolean
@@ -83,28 +84,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         <div className="flex flex-col flex-1 min-h-0">
           {/* Brand Header */}
-          <div className="h-16 px-5 border-b border-slate-100 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-cws-navy flex items-center justify-center shrink-0">
-                <svg viewBox="0 0 24 24" className="w-5 h-5 text-white fill-current">
-                  <circle cx="12" cy="6.2" r="2.6" />
-                  <circle cx="17" cy="9.1" r="2.6" />
-                  <circle cx="17" cy="14.9" r="2.6" />
-                  <circle cx="12" cy="17.8" r="2.6" />
-                  <circle cx="7" cy="14.9" r="2.6" />
-                  <circle cx="7" cy="9.1" r="2.6" />
-                  <circle cx="12" cy="12" r="2" fill="#F2C94C" />
-                </svg>
-              </div>
-              <div className="leading-tight">
-                <div className="text-sm font-bold tracking-tight text-slate-900">
+          <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <Link to="/dashboard" onClick={onCloseMobile} className="flex items-center gap-2.5 min-w-0">
+              <BrandLogo
+                variant="mark"
+                className="w-10 h-10 object-contain shrink-0"
+              />
+              <div className="leading-tight min-w-0">
+                <div className="text-sm font-bold tracking-tight text-slate-900 truncate">
                   CWS SMART ARCHIVE
                 </div>
-                <div className="text-[11px] text-slate-500 font-medium">
+                <div className="text-[11px] text-slate-500 font-medium truncate">
                   Intelligent Media Layer
                 </div>
               </div>
-            </div>
+            </Link>
 
             <button
               onClick={onCloseMobile}

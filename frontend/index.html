@@ -2,16 +2,99 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" as="image" href="/logo-full.png" fetchpriority="high" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CWS SMART ARCHIVE — Media & Institutional Facts Discovery</title>
     <meta name="description" content="Drive-Connected Intelligent Media & Information Discovery Platform for the Centre for Wildlife Studies" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      .boot-shell {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        background: #F7F9F8;
+        font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        color: #102B46;
+        text-align: center;
+      }
+      .boot-ring-wrap {
+        position: relative;
+        width: 13rem;
+        height: 13rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .boot-ring {
+        position: absolute;
+        inset: 0.35rem;
+        border-radius: 9999px;
+        border: 2px solid rgba(40, 89, 67, 0.14);
+        border-top-color: rgba(40, 89, 67, 0.65);
+        border-right-color: rgba(217, 119, 6, 0.45);
+      }
+      .boot-logo {
+        position: relative;
+        z-index: 1;
+        width: 11rem;
+        height: 11rem;
+        object-fit: contain;
+      }
+      .boot-track {
+        width: 14rem;
+        height: 0.375rem;
+        margin-top: 1.25rem;
+        border-radius: 9999px;
+        background: #E2E8E5;
+        overflow: hidden;
+      }
+      .boot-bar {
+        width: 34%;
+        height: 100%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #285943, #102B46);
+      }
+      .boot-status {
+        margin-top: 0.75rem;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: #102B46;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .boot-ring { animation: bootSpin 2.2s linear infinite; }
+        .boot-logo { animation: bootFloat 2.4s ease-in-out infinite; }
+        .boot-bar { animation: bootSlide 1.4s linear infinite; }
+      }
+      @keyframes bootSpin { to { transform: rotate(360deg); } }
+      @keyframes bootFloat { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-6px) scale(1.025); } }
+      @keyframes bootSlide { from { transform: translateX(-120%); } to { transform: translateX(340%); } }
+    </style>
   </head>
   <body class="bg-cws-bg text-cws-text-primary antialiased selection:bg-cws-yellow-light selection:text-cws-navy min-h-screen">
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-shell">
+        <div class="boot-ring-wrap">
+          <div class="boot-ring" aria-hidden="true"></div>
+          <img
+            src="/logo-full.png"
+            alt="CWS SMART ARCHIVE — Centre for Wildlife Studies logo"
+            width="512"
+            height="512"
+            fetchpriority="high"
+            class="boot-logo"
+          />
+        </div>
+        <div class="boot-track" aria-hidden="true"><div class="boot-bar"></div></div>
+        <div class="boot-status" role="status" aria-live="polite">Loading CWS SMART ARCHIVE...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

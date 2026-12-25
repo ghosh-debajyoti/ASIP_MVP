@@ -2,6 +2,7 @@ import React from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { FirebaseSyncStatusView } from './FirebaseSyncStatusView'
+import { WebsiteLoadingScreen } from '../ui/WebsiteLoadingScreen'
 
 export const ProtectedRoute: React.FC = () => {
   const {
@@ -17,14 +18,14 @@ export const ProtectedRoute: React.FC = () => {
 
   if (isAuthLoading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="text-center space-y-3">
-          <div className="w-8 h-8 rounded-full border-2 border-slate-300 border-t-slate-900 animate-spin mx-auto" />
-          <p className="text-xs font-medium text-slate-500">
-            Verifying authentication session...
-          </p>
-        </div>
-      </div>
+      <WebsiteLoadingScreen
+        status={
+          firebaseUser
+            ? 'Connecting to CWS SMART ARCHIVE workspace...'
+            : 'Verifying authentication session...'
+        }
+        detail="Checking account permissions and secure archive access"
+      />
     )
   }
 

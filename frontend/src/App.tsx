@@ -1,10 +1,11 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { AuthProvider } from './context/AuthContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
 import { ToastProvider } from './context/ToastContext'
 import { AppLayout } from './components/layout/AppLayout'
 import { ProtectedRoute } from './components/auth/ProtectedRoute'
+import { WebsiteLoadingScreen } from './components/ui/WebsiteLoadingScreen'
 
 // Auth Pages
 import { LoginPage } from './pages/auth/LoginPage'
@@ -32,35 +33,63 @@ const queryClient = new QueryClient({
   },
 })
 
+const InitialAppSplashGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAuthLoading, firebaseUser } = useAuth()
+  const [minBootDone, setMinBootDone] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMinBootDone(true), 700)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  if (!minBootDone || isAuthLoading) {
+    const status = isAuthLoading
+      ? firebaseUser
+        ? 'Connecting to CWS SMART ARCHIVE workspace...'
+        : 'Verifying authentication session...'
+      : 'Preparing CWS SMART ARCHIVE interface...'
+
+    const detail = isAuthLoading
+      ? 'Validating Firebase session & archive permissions'
+      : 'Loading media library & verified fact lookup tools'
+
+    return <WebsiteLoadingScreen status={status} detail={detail} overlay />
+  }
+
+  return <>{children}</>
+}
+
 export const App: React.FC = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <ToastProvider>
-          <BrowserRouter>
-            <Routes>
-              {/* Public Authentication & Policy Routes */}
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
-              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-              <Route path="/verify-email" element={<VerifyEmailPage />} />
-              <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <InitialAppSplashGate>
+            <BrowserRouter>
+              <Routes>
+                {/* Public Authentication & Policy Routes */}
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/register" element={<RegisterPage />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                <Route path="/verify-email" element={<VerifyEmailPage />} />
+                <Route path="/privacy-policy" element={<PrivacyPolicy />} />
 
-              {/* Protected Application Routes */}
-              <Route element={<ProtectedRoute />}>
-                <Route element={<AppLayout />}>
-                  <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                  <Route path="/dashboard" element={<Dashboard />} />
-                  <Route path="/media" element={<MediaLibrary />} />
-                  <Route path="/media/:id" element={<MediaDetails />} />
-                  <Route path="/facts" element={<FactLookup />} />
-                  <Route path="/settings" element={<Settings />} />
-                  <Route path="/profile" element={<Profile />} />
-                  <Route path="*" element={<NotFound />} />
+                {/* Protected Application Routes */}
+                <Route element={<ProtectedRoute />}>
+                  <Route element={<AppLayout />}>
+                    <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                    <Route path="/dashboard" element={<Dashboard />} />
+                    <Route path="/media" element={<MediaLibrary />} />
+                    <Route path="/media/:id" element={<MediaDetails />} />
+                    <Route path="/facts" element={<FactLookup />} />
+                    <Route path="/settings" element={<Settings />} />
+                    <Route path="/profile" element={<Profile />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Route>
                 </Route>
-              </Route>
-            </Routes>
-          </BrowserRouter>
+              </Routes>
+            </BrowserRouter>
+          </InitialAppSplashGate>
         </ToastProvider>
       </AuthProvider>
     </QueryClientProvider>

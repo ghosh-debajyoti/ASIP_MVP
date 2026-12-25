@@ -1,5 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
+import { BrandLogo } from '../ui/BrandLogo'
 
 interface AuthCardLayoutProps {
   title: string
@@ -16,17 +17,11 @@ export const AuthCardLayout: React.FC<AuthCardLayoutProps> = ({
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center space-y-2">
-          <div className="w-10 h-10 rounded-xl bg-cws-navy flex items-center justify-center shadow-subtle">
-            <svg viewBox="0 0 24 24" className="w-6 h-6 text-white fill-current">
-              <circle cx="12" cy="6.2" r="2.6" />
-              <circle cx="17" cy="9.1" r="2.6" />
-              <circle cx="17" cy="14.9" r="2.6" />
-              <circle cx="12" cy="17.8" r="2.6" />
-              <circle cx="7" cy="14.9" r="2.6" />
-              <circle cx="7" cy="9.1" r="2.6" />
-              <circle cx="12" cy="12" r="2" fill="#F2C94C" />
-            </svg>
-          </div>
+          <BrandLogo
+            variant="full"
+            priority="high"
+            className="w-36 h-36 sm:w-40 sm:h-40 object-contain"
+          />
           <div>
             <h1 className="text-xl font-bold text-slate-900 tracking-tight">{title}</h1>
             <p className="text-xs text-slate-500 mt-1">{subtitle}</p>

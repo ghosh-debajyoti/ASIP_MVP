@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { Badge } from '../components/ui/Badge'
+import { BrandLogo } from '../components/ui/BrandLogo'
 
 export const PrivacyPolicy: React.FC = () => {
   const { isAuthenticated } = useAuth()
@@ -30,17 +31,10 @@ export const PrivacyPolicy: React.FC = () => {
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3 group">
-            <div className="w-9 h-9 rounded-xl bg-cws-navy flex items-center justify-center shadow-subtle group-hover:scale-105 transition-transform">
-              <svg viewBox="0 0 24 24" className="w-5 h-5 text-white fill-current">
-                <circle cx="12" cy="6.2" r="2.6" />
-                <circle cx="17" cy="9.1" r="2.6" />
-                <circle cx="17" cy="14.9" r="2.6" />
-                <circle cx="12" cy="17.8" r="2.6" />
-                <circle cx="7" cy="14.9" r="2.6" />
-                <circle cx="7" cy="9.1" r="2.6" />
-                <circle cx="12" cy="12" r="2" fill="#F2C94C" />
-              </svg>
-            </div>
+            <BrandLogo
+              variant="mark"
+              className="w-10 h-10 object-contain shrink-0 group-hover:scale-105 transition-transform"
+            />
             <div>
               <div className="text-sm font-bold text-slate-900 tracking-tight flex items-center gap-2">
                 <span>CWS SMART ARCHIVE</span>
@@ -466,18 +460,8 @@ export const PrivacyPolicy: React.FC = () => {
       {/* Public Footer */}
       <footer className="bg-white border-t border-slate-200 py-8 text-xs text-slate-500">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-cws-navy flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 text-white fill-current">
-                <circle cx="12" cy="6.2" r="2.6" />
-                <circle cx="17" cy="9.1" r="2.6" />
-                <circle cx="17" cy="14.9" r="2.6" />
-                <circle cx="12" cy="17.8" r="2.6" />
-                <circle cx="7" cy="14.9" r="2.6" />
-                <circle cx="7" cy="9.1" r="2.6" />
-                <circle cx="12" cy="12" r="2" fill="#F2C94C" />
-              </svg>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <BrandLogo variant="mark" className="w-7 h-7 object-contain shrink-0" />
             <span>© {new Date().getFullYear()} Centre for Wildlife Studies (CWS). All rights reserved.</span>
           </div>
 

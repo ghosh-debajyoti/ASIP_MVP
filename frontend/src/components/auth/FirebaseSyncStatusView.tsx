@@ -3,6 +3,7 @@ import { User as FirebaseUser } from 'firebase/auth'
 import { LogOut, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Alert } from '../ui/Alert'
+import { BrandLogo } from '../ui/BrandLogo'
 
 interface FirebaseSyncStatusViewProps {
   firebaseUser: FirebaseUser
@@ -23,9 +24,19 @@ export const FirebaseSyncStatusView: React.FC<FirebaseSyncStatusViewProps> = ({
 }) => {
   if (isLoading) {
     return (
-      <div className="py-6 text-center space-y-3">
-        <div className="w-7 h-7 rounded-full border-2 border-slate-300 border-t-slate-900 animate-spin mx-auto" />
-        <p className="text-xs text-slate-500">Connecting to backend workspace...</p>
+      <div className="py-6 text-center space-y-3 flex flex-col items-center">
+        <BrandLogo
+          variant="mark"
+          priority="high"
+          className="w-16 h-16 object-contain cws-logo-float"
+        />
+        <progress
+          aria-label="Connecting to backend workspace"
+          className="cws-splash-progress w-44"
+        />
+        <p role="status" aria-live="polite" className="text-xs font-medium text-cws-navy">
+          Connecting to backend workspace...
+        </p>
       </div>
     )
   }
