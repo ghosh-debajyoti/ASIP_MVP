@@ -96,11 +96,14 @@ class FactualQuestionRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=500)
     include_verified_media: bool = True
     verify_sources: bool = False
+    selected_document_names: Optional[List[str]] = None
+    selected_fact_ids: Optional[List[str]] = None
 
 
 class EvidenceSourceAttribution(BaseModel):
     source_id: str
     source_type: Literal["approved_fact", "verified_media"]
+    approval_status: str = "approved"
     title: str
     record_title: str
     source_provider: Optional[str] = None
@@ -158,5 +161,57 @@ class FactualAnswerResponse(BaseModel):
     sources: List[EvidenceSourceAttribution] = Field(default_factory=list)
     conflicts: List[ConflictDetail] = Field(default_factory=list)
     missing_details: List[str] = Field(default_factory=list)
+    recommended_evidence: Optional[str] = None
+    generated_by: str = "grounded_archive_retrieval"
+
+
+class FactSourceDocumentSummary(BaseModel):
+    document_key: str
+    source_document_name: str
+    source_drive_file_id: Optional[str] = None
+    original_url: Optional[str] = None
+    source_available: bool = False
+    display_url: str = "Original source unavailable"
+    approval_status: str = "unknown"
+    usable_for_answers: bool = False
+    restricted_access: bool = False
+    fact_count: int = 0
+    fact_ids: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    reporting_periods: List[str] = Field(default_factory=list)
+    source_published_at: Optional[str] = None
+    display_publication_date: str = "Date unavailable"
+    source_modified_at: Optional[str] = None
+    display_modified_date: str = "Date unavailable"
+    source_indexed_at: Optional[str] = None
+    archive_ingested_at: Optional[str] = None
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
+    sample_excerpts: List[str] = Field(default_factory=list)
+
+
+class FactSourceDocumentsResponse(BaseModel):
+    success: bool = True
+    documents: List[FactSourceDocumentSummary] = Field(default_factory=list)
+    approved_count: int = 0
+    excluded_count: int = 0
+
+
+class FactExtractRequest(BaseModel):
+    source_document_name: str = Field(..., min_length=1, max_length=255)
+    document_text: str = Field(..., min_length=10, max_length=20000)
+    category: str = Field("Conservation", min_length=1, max_length=64)
+    reporting_period: str = Field(..., min_length=1, max_length=128)
+    source_drive_file_id: Optional[str] = Field(None, max_length=255)
+    source_url: str = Field("", max_length=1024)
+    source_published_at: Optional[str] = Field(None, max_length=64)
+    source_modified_at: Optional[str] = Field(None, max_length=64)
+    max_candidates: int = Field(5, ge=1, le=10)
+
+
+class FactExtractResponse(BaseModel):
+    success: bool = True
+    extracted_count: int = 0
+    items: List[FactItemResponse] = Field(default_factory=list)
     recommended_evidence: Optional[str] = None
     generated_by: str = "grounded_archive_retrieval"

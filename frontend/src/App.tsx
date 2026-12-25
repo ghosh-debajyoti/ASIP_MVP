@@ -17,6 +17,7 @@ import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { Dashboard } from './pages/Dashboard'
 import { MediaLibrary } from './pages/MediaLibrary'
 import { MediaDetails } from './pages/MediaDetails'
+import { FactLookup } from './pages/FactLookup'
 import { Settings } from './pages/Settings'
 import { Profile } from './pages/Profile'
 import { NotFound } from './pages/NotFound'
@@ -52,6 +53,7 @@ export const App: React.FC = () => {
                   <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/media" element={<MediaLibrary />} />
                   <Route path="/media/:id" element={<MediaDetails />} />
+                  <Route path="/facts" element={<FactLookup />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/profile" element={<Profile />} />
                   <Route path="*" element={<NotFound />} />

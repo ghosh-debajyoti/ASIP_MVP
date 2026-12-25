@@ -1,9 +1,11 @@
+import re
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
-from sqlalchemy import or_, desc, asc
+from sqlalchemy import or_, and_, desc, asc
 from sqlalchemy.orm import Session, selectinload
 from app.models.fact import Fact
 from app.models.fact_version import FactVersion
+from app.models.media import Media
 from app.models.activity_log import ActivityLog
 from app.models.user import User
 from app.core.exceptions import (
@@ -33,6 +35,50 @@ def _parse_optional_iso_datetime(raw_value: Optional[Any]) -> Optional[datetime]
 
 
 class FactsService:
+    @staticmethod
+    def normalize_approval_status(raw_status: Optional[str]) -> str:
+        """
+        Distinguishes explicit approval states conservatively:
+        only 'approved' is permitted for factual answering; missing/unrecognized values -> 'unknown'.
+        """
+        clean = (raw_status or "").strip().lower()
+        if clean == "approved":
+            return "approved"
+        if clean == "pending":
+            return "pending"
+        if clean == "outdated":
+            return "outdated"
+        if clean in ("unapproved", "rejected"):
+            return "unapproved"
+        return "unknown"
+
+    @staticmethod
+    def apply_access_scope(query, db: Session, user: Optional[User]):
+        """
+        Restricts facts backed by private/unshared Drive records so unauthorized users
+        cannot inspect or query restricted source documents.
+        """
+        if user and user.role.lower() != "admin":
+            restricted_drive_ids = (
+                db.query(Media.drive_file_id)
+                .filter(
+                    and_(
+                        Media.is_shared == False,
+                        Media.owner_user_id.isnot(None),
+                        Media.owner_user_id != user.id,
+                    )
+                )
+                .subquery()
+            )
+            query = query.filter(
+                or_(
+                    Fact.source_drive_file_id.is_(None),
+                    Fact.source_drive_file_id == "",
+                    ~Fact.source_drive_file_id.in_(restricted_drive_ids.select()),
+                )
+            )
+        return query
+
     @staticmethod
     def serialize_fact(fact: Fact, include_versions: bool = False) -> Dict[str, Any]:
         versions_data = []
@@ -81,7 +127,7 @@ class FactsService:
             "source_indexed_at": idx_iso,
             "archive_ingested_at": ingested_iso,
             "supporting_excerpt": getattr(fact, "supporting_excerpt", None),
-            "approval_status": fact.approval_status,
+            "approval_status": FactsService.normalize_approval_status(fact.approval_status),
             "approved_by": fact.approved_by,
             "approved_at": fact.approved_at.isoformat() if fact.approved_at else None,
             "last_reviewed_at": fact.last_reviewed_at.isoformat() if fact.last_reviewed_at else None,
@@ -105,13 +151,28 @@ class FactsService:
         user: Optional[User] = None,
     ) -> Dict[str, Any]:
         query = db.query(Fact)
+        query = cls.apply_access_scope(query, db, user)
 
         # Viewers are strictly scoped to approved facts only
         is_viewer = user and user.role.lower() == "viewer"
         if is_viewer:
             query = query.filter(Fact.approval_status == "approved")
         elif approval_status and approval_status.lower() != "all":
-            query = query.filter(Fact.approval_status == approval_status.lower())
+            clean_status = approval_status.strip().lower()
+            if clean_status == "unknown":
+                query = query.filter(
+                    or_(
+                        Fact.approval_status == "unknown",
+                        Fact.approval_status.is_(None),
+                        ~Fact.approval_status.in_(
+                            ["approved", "pending", "outdated", "unapproved", "rejected"]
+                        ),
+                    )
+                )
+            elif clean_status in ("unapproved", "rejected"):
+                query = query.filter(Fact.approval_status.in_(["unapproved", "rejected"]))
+            else:
+                query = query.filter(Fact.approval_status == clean_status)
 
         if category and category.lower() != "all":
             query = query.filter(Fact.category.ilike(category))
@@ -126,6 +187,7 @@ class FactsService:
                     Fact.title.ilike(st),
                     Fact.fact_value.ilike(st),
                     Fact.description.ilike(st),
+                    Fact.supporting_excerpt.ilike(st),
                     Fact.source_document_name.ilike(st),
                     Fact.reporting_period.ilike(st),
                 )
@@ -153,11 +215,209 @@ class FactsService:
         }
 
     @classmethod
+    def get_source_documents(
+        cls,
+        db: Session,
+        user: Optional[User] = None,
+    ) -> Dict[str, Any]:
+        """
+        Groups accessible facts by their source document and approval state so users
+        can inspect and select approved source documents while unapproved ones remain excluded.
+        """
+        query = db.query(Fact)
+        query = cls.apply_access_scope(query, db, user)
+        if user and user.role.lower() == "viewer":
+            query = query.filter(Fact.approval_status == "approved")
+
+        facts = query.order_by(desc(Fact.updated_at)).all()
+        drive_ids = {
+            (f.source_drive_file_id or "").strip()
+            for f in facts
+            if (f.source_drive_file_id or "").strip()
+        }
+        restricted_map: Dict[str, bool] = {}
+        if drive_ids:
+            for med in db.query(Media.drive_file_id, Media.is_shared).filter(Media.drive_file_id.in_(drive_ids)).all():
+                restricted_map[med.drive_file_id] = not bool(med.is_shared)
+
+        grouped: Dict[str, Dict[str, Any]] = {}
+        for fact in facts:
+            norm_status = cls.normalize_approval_status(fact.approval_status)
+            doc_name = (fact.source_document_name or "").strip() or fact.title
+            fid = (fact.source_drive_file_id or "").strip() or None
+            key = f"{doc_name.lower()}::{norm_status}::{(fid or '').lower()}"
+            src_ref = MediaService.resolve_fact_source_reference(
+                source_url=fact.source_url,
+                drive_file_id=fid,
+            )
+            pub_date = (getattr(fact, "source_published_at", None) or "").strip() or None
+            mod_iso = fact.source_modified_at.isoformat() if getattr(fact, "source_modified_at", None) else None
+            idx_iso = fact.source_indexed_at.isoformat() if getattr(fact, "source_indexed_at", None) else None
+            ing_iso = fact.created_at.isoformat() if fact.created_at else None
+            excerpt = (getattr(fact, "supporting_excerpt", None) or "").strip() or fact.fact_value
+
+            if key not in grouped:
+                grouped[key] = {
+                    "document_key": key,
+                    "source_document_name": doc_name,
+                    "source_drive_file_id": fid,
+                    "original_url": src_ref["original_url"],
+                    "source_available": src_ref["source_available"],
+                    "display_url": src_ref["display_url"],
+                    "approval_status": norm_status,
+                    "usable_for_answers": norm_status == "approved",
+                    "restricted_access": bool(fid and restricted_map.get(fid, False)),
+                    "fact_count": 0,
+                    "fact_ids": [],
+                    "categories": [],
+                    "reporting_periods": [],
+                    "source_published_at": pub_date,
+                    "display_publication_date": pub_date if pub_date else "Date unavailable",
+                    "source_modified_at": mod_iso,
+                    "display_modified_date": mod_iso.split("T", 1)[0] if mod_iso else "Date unavailable",
+                    "source_indexed_at": idx_iso,
+                    "archive_ingested_at": ing_iso,
+                    "approved_by": fact.approved_by,
+                    "approved_at": fact.approved_at.isoformat() if fact.approved_at else None,
+                    "sample_excerpts": [],
+                }
+
+            entry = grouped[key]
+            entry["fact_count"] += 1
+            entry["fact_ids"].append(fact.id)
+            if fact.category and fact.category not in entry["categories"]:
+                entry["categories"].append(fact.category)
+            if fact.reporting_period and fact.reporting_period not in entry["reporting_periods"]:
+                entry["reporting_periods"].append(fact.reporting_period)
+            if excerpt and excerpt not in entry["sample_excerpts"] and len(entry["sample_excerpts"]) < 3:
+                entry["sample_excerpts"].append(excerpt)
+            if not entry["original_url"] and src_ref["original_url"]:
+                entry["original_url"] = src_ref["original_url"]
+                entry["source_available"] = src_ref["source_available"]
+                entry["display_url"] = src_ref["display_url"]
+            if not entry["source_published_at"] and pub_date:
+                entry["source_published_at"] = pub_date
+                entry["display_publication_date"] = pub_date
+
+        docs = list(grouped.values())
+        docs.sort(key=lambda d: (0 if d["usable_for_answers"] else 1, d["source_document_name"].lower()))
+        approved_count = sum(1 for d in docs if d["usable_for_answers"])
+        return {
+            "success": True,
+            "documents": docs,
+            "approved_count": approved_count,
+            "excluded_count": len(docs) - approved_count,
+        }
+
+    @classmethod
+    def extract_and_index_facts_from_text(
+        cls,
+        db: Session,
+        data: Dict[str, Any],
+        user: User,
+    ) -> Dict[str, Any]:
+        """
+        Deterministically extracts grounded factual statements and exact verbatim
+        supporting excerpts from a submitted document passage. Never fabricates dates,
+        links, or facts, and always indexes records in Pending review status.
+        """
+        raw_text = (data.get("document_text") or "").strip()
+        if len(raw_text) < 10:
+            raise ValidationErrorException("Document text must contain at least 10 characters for extraction.")
+
+        raw_sentences = [
+            re.sub(r"\s+", " ", seg).strip()
+            for seg in re.split(r"(?<=[.!?])\s+|\n+", raw_text)
+        ]
+        candidates: List[str] = []
+        seen = set()
+        max_candidates = int(data.get("max_candidates") or 5)
+        for sent in raw_sentences:
+            if len(sent) < 20:
+                continue
+            low = sent.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            candidates.append(sent)
+            if len(candidates) >= max_candidates:
+                break
+
+        if not candidates:
+            candidates = [re.sub(r"\s+", " ", raw_text)]
+
+        now = datetime.now(timezone.utc)
+        pub_date = (data.get("source_published_at") or "").strip() or None
+        mod_dt = _parse_optional_iso_datetime(data.get("source_modified_at"))
+        source_url = (data.get("source_url") or "").strip() or "unavailable"
+        created_facts: List[Fact] = []
+
+        try:
+            for sentence in candidates:
+                clean_title = sentence[:72].rstrip(" ,;:") + ("..." if len(sentence) > 72 else "")
+                fact = Fact(
+                    title=clean_title,
+                    fact_value=sentence,
+                    description=f"Extracted verbatim excerpt from {data['source_document_name']}.",
+                    category=data["category"],
+                    reporting_period=data["reporting_period"],
+                    source_document_name=data["source_document_name"],
+                    source_drive_file_id=(data.get("source_drive_file_id") or "").strip() or None,
+                    source_url=source_url,
+                    source_published_at=pub_date,
+                    source_modified_at=mod_dt,
+                    source_indexed_at=now,
+                    supporting_excerpt=sentence,
+                    approval_status="pending",
+                    created_by=user.full_name,
+                )
+                db.add(fact)
+                created_facts.append(fact)
+
+            db.flush()
+            db.add(
+                ActivityLog(
+                    user_id=user.id,
+                    user_name=user.full_name,
+                    user_role=user.role.capitalize(),
+                    action="fact_extracted",
+                    action_label="Extracted pending facts from source document",
+                    entity_type="fact",
+                    entity_id=created_facts[0].id,
+                    entity_title=data["source_document_name"],
+                    details=(
+                        f"Extracted {len(created_facts)} sourced statement(s) in pending status from "
+                        f"'{data['source_document_name']}'."
+                    ),
+                )
+            )
+            db.commit()
+            for fact in created_facts:
+                db.refresh(fact)
+        except Exception:
+            db.rollback()
+            raise
+
+        return {
+            "success": True,
+            "extracted_count": len(created_facts),
+            "items": [cls.serialize_fact(f) for f in created_facts],
+        }
+
+    @classmethod
     def get_fact_by_id(cls, db: Session, fact_id: str, user: Optional[User] = None) -> Dict[str, Any]:
-        fact = db.query(Fact).options(selectinload(Fact.versions)).filter(Fact.id == fact_id).first()
+        fact = cls.apply_access_scope(
+            db.query(Fact).options(selectinload(Fact.versions)).filter(Fact.id == fact_id),
+            db,
+            user,
+        ).first()
         if not fact:
+            # Check if record exists but is restricted
+            raw_exists = db.query(Fact.id).filter(Fact.id == fact_id).first()
+            if raw_exists:
+                raise PermissionDeniedException("access facts backed by restricted private sources")
             raise NotFoundException(resource="Institutional Fact", identifier=fact_id)
-        if user and user.role.lower() == "viewer" and fact.approval_status != "approved":
+        if user and user.role.lower() == "viewer" and cls.normalize_approval_status(fact.approval_status) != "approved":
             raise PermissionDeniedException("access unapproved or outdated institutional facts")
         return cls.serialize_fact(fact, include_versions=True)
 

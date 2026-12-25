@@ -48,4 +48,6 @@ def ask_archive_question(
         user=current_user,
         include_verified_media=payload.include_verified_media,
         verify_sources=payload.verify_sources,
+        selected_document_names=payload.selected_document_names,
+        selected_fact_ids=payload.selected_fact_ids,
     )

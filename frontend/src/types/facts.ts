@@ -1,4 +1,4 @@
-export type FactStatus = 'approved' | 'pending' | 'outdated'
+export type FactStatus = 'approved' | 'pending' | 'outdated' | 'unapproved' | 'unknown'
 export type FactCategory = 'Programme' | 'Statistics' | 'Conservation' | 'Organisation'
 
 export type EvidenceStatus =
@@ -49,6 +49,7 @@ export interface FactFilterParams {
 export interface EvidenceSourceAttribution {
   source_id: string
   source_type: 'approved_fact' | 'verified_media'
+  approval_status?: string | null
   title: string
   record_title: string
   source_provider?: string | null
@@ -102,4 +103,69 @@ export interface FactualAnswerResponse {
   missing_details: string[]
   recommended_evidence?: string | null
   generated_by: string
+}
+
+export interface FactSourceDocumentSummary {
+  document_key: string
+  source_document_name: string
+  source_drive_file_id?: string | null
+  original_url?: string | null
+  source_available: boolean
+  display_url: string
+  approval_status: FactStatus
+  usable_for_answers: boolean
+  restricted_access: boolean
+  fact_count: number
+  fact_ids: string[]
+  categories: string[]
+  reporting_periods: string[]
+  source_published_at?: string | null
+  display_publication_date: string
+  source_modified_at?: string | null
+  display_modified_date: string
+  source_indexed_at?: string | null
+  archive_ingested_at?: string | null
+  approved_by?: string | null
+  approved_at?: string | null
+  sample_excerpts: string[]
+}
+
+export interface FactSourceDocumentsResponse {
+  success: boolean
+  documents: FactSourceDocumentSummary[]
+  approved_count: number
+  excluded_count: number
+}
+
+export interface FactCreatePayload {
+  title: string
+  fact_value: string
+  description?: string
+  category: FactCategory | string
+  reporting_period: string
+  source_document_name: string
+  source_drive_file_id?: string
+  source_url: string
+  source_published_at?: string
+  source_modified_at?: string
+  source_indexed_at?: string
+  supporting_excerpt?: string
+}
+
+export interface FactExtractPayload {
+  source_document_name: string
+  document_text: string
+  category: FactCategory | string
+  reporting_period: string
+  source_drive_file_id?: string
+  source_url: string
+  source_published_at?: string
+  source_modified_at?: string
+  max_candidates?: number
+}
+
+export interface FactExtractResponse {
+  success: boolean
+  extracted_count: number
+  items: FactItem[]
 }

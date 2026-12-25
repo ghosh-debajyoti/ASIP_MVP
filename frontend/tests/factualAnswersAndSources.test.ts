@@ -1,10 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
 import {
   formatDistinctDate,
   getEvidenceStatusMeta,
   resolveFactSourceLink,
 } from '../src/utils/factualAnswer'
+import { buildFactsListEndpoint } from '../src/services/facts.service'
+import { FactualAnswerPanel } from '../src/components/facts/FactualAnswerPanel'
 
 test('Phase 5 evidence status metadata maps all five sufficiency outcomes cleanly', () => {
   assert.equal(getEvidenceStatusMeta('supported').label, 'Verified Evidence')
@@ -51,4 +58,143 @@ test('Phase 4 source link resolver never fabricates invalid or missing source UR
   })
   assert.equal(blocked.available, false)
   assert.equal(blocked.label, 'Original source unavailable')
+})
+
+test('Milestone 2 Fact Lookup query serializer builds accurate filter params and preserves selection UI', () => {
+  const url = buildFactsListEndpoint({
+    search: '  Bengal Tiger  ',
+    category: 'Conservation',
+    approvalStatus: 'approved',
+    reportingPeriod: '2024',
+    sortBy: 'title_asc',
+    page: 1,
+    pageSize: 25,
+  })
+  assert.equal(url.startsWith('/api/facts?'), true)
+  const qs = new URLSearchParams(url.split('?')[1])
+  assert.equal(qs.get('search'), 'Bengal Tiger')
+  assert.equal(qs.get('category'), 'Conservation')
+  assert.equal(qs.get('approval_status'), 'approved')
+  assert.equal(qs.get('reporting_period'), '2024')
+  assert.equal(qs.get('sort_by'), 'title_asc')
+  assert.equal(qs.get('page_size'), '25')
+
+  assert.equal(buildFactsListEndpoint({ category: 'all', approvalStatus: 'all' }), '/api/facts')
+})
+
+test('Milestone 2 FactualAnswerPanel renders supported evidence, source attribution, approval status, and uncertainty state cleanly', () => {
+  const panelHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      null,
+      React.createElement(FactualAnswerPanel, {
+        selectedDocumentNames: ['Western Ghats Monograph #14', 'CWS Trust Deed'],
+        quickQueries: ['What does Western Ghats Monograph #14 report?'],
+        initialResult: {
+          success: true,
+          question: 'What does the approved document say about the tiger?',
+          evidence_status: 'supported',
+          sufficient_evidence: true,
+          sufficiency_reason: null,
+          answer_summary: '42 transects recorded Bengal tiger habitat in teak-bamboo forest.',
+          fallback_message: null,
+          documented_facts: [
+            {
+              claim_id: 'claim-1',
+              statement: 'Bengal tiger recorded at 42 transects.',
+              category: 'Conservation',
+              reporting_period: '2024',
+              supporting_excerpt: 'Section 2: Bengal tiger recorded at 42 transects in teak-bamboo forest.',
+              source_ids: ['fact-1'],
+            },
+          ],
+          sources: [
+            {
+              source_id: 'fact-1',
+              source_type: 'approved_fact',
+              approval_status: 'approved',
+              title: 'Western Ghats Tiger Baseline 2024',
+              record_title: 'Tiger Transect Density',
+              source_provider: 'google_drive',
+              drive_file_id: '1ApprovedTigerDoc2024',
+              original_url: 'https://drive.google.com/file/d/1ApprovedTigerDoc2024/view',
+              source_available: true,
+              display_url: 'https://drive.google.com/file/d/1ApprovedTigerDoc2024/view',
+              accessibility_status: 'reference_only',
+              publication_date: '2024-10-12',
+              display_publication_date: '2024-10-12',
+              source_modified_at: null,
+              display_modified_date: 'Date unavailable',
+              supporting_excerpt: 'Section 2: Bengal tiger recorded at 42 transects in teak-bamboo forest.',
+              reporting_period: '2024',
+              approved_by: 'Dr. V. Menon',
+            },
+          ],
+          conflicts: [],
+          missing_details: [],
+          recommended_evidence: null,
+          generated_by: 'grounded_archive_retrieval',
+        },
+      })
+    )
+  )
+
+  for (const expected of [
+    'aria-label="Fact lookup query"',
+    'Search Facts',
+    'Scope: 2 selected approved source(s)',
+    'What does Western Ghats Monograph #14 report?',
+    'Verified Answer (Approved Sources Only)',
+    'Western Ghats Tiger Baseline 2024',
+    'Approval: Approved',
+    'by Dr. V. Menon',
+    'Section 2: Bengal tiger recorded at 42 transects in teak-bamboo forest.',
+    '2024-10-12',
+    'href="https://drive.google.com/file/d/1ApprovedTigerDoc2024/view"',
+  ]) {
+    assert.equal(panelHtml.includes(expected), true, `Missing rendered text: ${expected}`)
+  }
+
+  const uncertainHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      null,
+      React.createElement(FactualAnswerPanel, {
+        initialResult: {
+          success: true,
+          question: 'What is the snow leopard count?',
+          evidence_status: 'no_evidence_found',
+          sufficient_evidence: false,
+          sufficiency_reason: 'no_evidence_found',
+          answer_summary: 'No relevant approved archive facts were found.',
+          fallback_message: "I don't have sufficient approved source information to answer this question.",
+          documented_facts: [],
+          sources: [],
+          conflicts: [],
+          missing_details: ['No approved institutional fact matched this query.'],
+          recommended_evidence: 'Submit and approve an institutional fact.',
+          generated_by: 'grounded_archive_retrieval',
+        },
+      })
+    )
+  )
+
+  assert.equal(
+    uncertainHtml.includes('I don&#x27;t have sufficient approved source information to answer this question.'),
+    true
+  )
+  assert.equal(uncertainHtml.includes('Verified Answer (Approved Sources Only)'), false)
+})
+
+test('Milestone 2 FactLookup route and navigation links are integrated cleanly into prototype', () => {
+  const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8')
+  const sidebarSource = fs.readFileSync(path.resolve(process.cwd(), 'src/components/layout/Sidebar.tsx'), 'utf-8')
+  const factLookupSource = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/FactLookup.tsx'), 'utf-8')
+
+  assert.equal(appSource.includes('/facts'), true)
+  assert.equal(appSource.includes('FactLookup'), true)
+  assert.equal(sidebarSource.includes('/facts'), true)
+  assert.equal(sidebarSource.includes('Fact Lookup'), true)
+  assert.equal(factLookupSource.includes('Approved Source'), true)
+  assert.equal(factLookupSource.includes('Excluded'), true)
 })

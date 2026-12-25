@@ -348,9 +348,18 @@ export const Dashboard: React.FC = () => {
               Answers strictly from approved archive facts and verified media with source attribution, publication dates, and explicit uncertainty when evidence is insufficient.
             </p>
           </div>
-          <Badge variant="neutral" size="sm">
-            Phases 3–5 Grounded QA
-          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant="neutral" size="sm">
+              Phases 3–5 Grounded QA
+            </Badge>
+            <Link
+              to="/facts"
+              className="text-xs font-semibold text-cws-navy hover:underline inline-flex items-center gap-1"
+            >
+              <span>Fact Lookup</span>
+              <ArrowRight className="w-3 h-3" />
+            </Link>
+          </div>
         </CardHeader>
         <CardContent>
           <FactualAnswerPanel />

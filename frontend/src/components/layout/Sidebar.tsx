@@ -3,6 +3,7 @@ import { NavLink, Link } from 'react-router-dom'
 import {
   LayoutDashboard,
   Image as ImageIcon,
+  BookOpen,
   Settings,
   User as UserIcon,
   Search,
@@ -28,6 +29,11 @@ const PRIMARY_NAV_ITEMS = [
     to: '/media',
     label: 'Media Library',
     icon: ImageIcon,
+  },
+  {
+    to: '/facts',
+    label: 'Fact Lookup',
+    icon: BookOpen,
   },
   {
     to: '/settings',

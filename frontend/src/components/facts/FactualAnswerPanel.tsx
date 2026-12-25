@@ -24,22 +24,40 @@ import {
 
 interface FactualAnswerPanelProps {
   initialQuestion?: string
+  initialResult?: FactualAnswerResponse | null
   autoAskSignal?: number
   compact?: boolean
+  selectedDocumentNames?: string[]
+  selectedFactIds?: string[]
+  includeVerifiedMedia?: boolean
+  quickQueries?: string[]
+  placeholder?: string
   onNavigate?: () => void
 }
 
 export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
   initialQuestion = '',
+  initialResult = null,
   autoAskSignal = 0,
   compact = false,
+  selectedDocumentNames,
+  selectedFactIds,
+  includeVerifiedMedia,
+  quickQueries,
+  placeholder = "Ask a factual question or enter keywords (e.g. 'What does the approved document say about camera trap effort?')",
   onNavigate,
 }) => {
   const [question, setQuestion] = useState(initialQuestion)
   const [loading, setLoading] = useState(false)
   const [verifySources, setVerifySources] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<FactualAnswerResponse | null>(null)
+  const [result, setResult] = useState<FactualAnswerResponse | null>(initialResult)
+
+  const hasSelection = Boolean(
+    (selectedDocumentNames && selectedDocumentNames.length > 0) ||
+      (selectedFactIds && selectedFactIds.length > 0)
+  )
+  const effectiveIncludeMedia = includeVerifiedMedia ?? !hasSelection
 
   useEffect(() => {
     setQuestion(initialQuestion)
@@ -55,8 +73,10 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
     setError(null)
     try {
       const res = await searchService.askQuestion(clean, {
-        includeVerifiedMedia: true,
+        includeVerifiedMedia: effectiveIncludeMedia,
         verifySources,
+        selectedDocumentNames,
+        selectedFactIds,
       })
       setResult(res)
     } catch (err: any) {
@@ -87,9 +107,10 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
         <div className="flex flex-col sm:flex-row gap-2">
           <input
             type="text"
+            aria-label="Fact lookup query"
             value={question}
             onChange={e => setQuestion(e.target.value)}
-            placeholder="Ask an archive question (e.g. 'How many camera trap nights were completed in 2024?')"
+            placeholder={placeholder}
             className="flex-1 text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-cws-navy/20"
           />
           <Button
@@ -99,19 +120,45 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
             isLoading={loading}
             leftIcon={<Sparkles className="w-3.5 h-3.5" />}
           >
-            Ask Archive
+            Search Facts
           </Button>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-[11px] text-slate-500 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={verifySources}
-            onChange={e => setVerifySources(e.target.checked)}
-            className="rounded border-slate-300 text-cws-navy focus:ring-cws-navy/20"
-          />
-          <span>Verify live Google Drive source accessibility (read-only)</span>
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-2 text-[11px] text-slate-500 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={verifySources}
+              onChange={e => setVerifySources(e.target.checked)}
+              className="rounded border-slate-300 text-cws-navy focus:ring-cws-navy/20"
+            />
+            <span>Verify live Google Drive source accessibility (read-only)</span>
+          </label>
+          <span className="text-[11px] text-slate-500">
+            {hasSelection
+              ? `Scope: ${selectedDocumentNames?.length || selectedFactIds?.length} selected approved source(s)`
+              : 'Scope: All approved sources only (pending, outdated & unknown excluded)'}
+          </span>
+        </div>
+
+        {quickQueries && quickQueries.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] text-slate-400">Try approved topics:</span>
+            {quickQueries.map(q => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => {
+                  setQuestion(q)
+                  executeQuery(q)
+                }}
+                className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors text-left"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
       </form>
 
       {error && (
@@ -153,13 +200,16 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
             </Alert>
           )}
 
-          {/* Grounded Summary */}
-          <div className="space-y-1">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Evidence-Based Summary
+          {result.sufficient_evidence && (
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Verified Answer (Approved Sources Only)
+              </div>
+              <p className="text-xs sm:text-sm text-slate-900 font-medium leading-relaxed">
+                {result.answer_summary}
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-slate-800 leading-relaxed">{result.answer_summary}</p>
-          </div>
+          )}
 
           {/* Conflicting Evidence Warning Details */}
           {result.conflicts.length > 0 && (
@@ -259,8 +309,19 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                             variant={src.source_type === 'approved_fact' ? 'success' : 'info'}
                             size="sm"
                           >
-                            {src.source_type === 'approved_fact' ? 'Approved Fact' : 'Verified Media'}
+                            {src.source_type === 'approved_fact'
+                              ? `Approval: ${
+                                  (src.approval_status || 'approved').toLowerCase() === 'approved'
+                                    ? 'Approved'
+                                    : src.approval_status
+                                }`
+                              : 'Verified Media'}
                           </Badge>
+                          {src.source_type === 'approved_fact' && src.approved_by && (
+                            <span className="text-[10px] text-slate-500">
+                              by {src.approved_by}
+                            </span>
+                          )}
                           {src.source_type === 'verified_media' && (
                             <MediaRightsBadges
                               usageRightsStatus={src.usage_rights_status}

@@ -23,7 +23,12 @@ export const searchService = {
 
   async askQuestion(
     question: string,
-    options?: { includeVerifiedMedia?: boolean; verifySources?: boolean }
+    options?: {
+      includeVerifiedMedia?: boolean
+      verifySources?: boolean
+      selectedDocumentNames?: string[]
+      selectedFactIds?: string[]
+    }
   ): Promise<FactualAnswerResponse> {
     return apiClient<FactualAnswerResponse>('/api/search/ask', {
       method: 'POST',
@@ -31,6 +36,14 @@ export const searchService = {
         question: question.trim(),
         include_verified_media: options?.includeVerifiedMedia ?? true,
         verify_sources: options?.verifySources ?? false,
+        selected_document_names:
+          options?.selectedDocumentNames && options.selectedDocumentNames.length > 0
+            ? options.selectedDocumentNames
+            : undefined,
+        selected_fact_ids:
+          options?.selectedFactIds && options.selectedFactIds.length > 0
+            ? options.selectedFactIds
+            : undefined,
       }),
     })
   },

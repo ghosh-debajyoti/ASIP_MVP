@@ -6,18 +6,24 @@ from app.models.activity_log import ActivityLog
 from app.models.fact import Fact
 from app.models.media import Media
 from app.models.user import User
+from app.services.facts.facts_service import FactsService
 from app.services.media.media_service import MediaService
 from app.services.media.rights_service import RightsPolicyService
 
 _STOPWORDS: Set[str] = {
-    "a", "about", "an", "and", "are", "archive", "as", "at", "be", "by", "can",
-    "created", "cws", "date", "dated", "did", "do", "document", "documents", "does",
-    "evidence", "fact", "facts", "find", "for", "from", "give", "had", "has", "have",
-    "how", "in", "info", "information", "is", "it", "many", "me", "media", "much",
-    "of", "on", "or", "please", "provide", "publication", "published", "record",
-    "records", "report", "reported", "show", "source", "sources", "state", "status",
-    "tell", "that", "the", "this", "to", "was", "were", "what", "when", "where",
-    "which", "who", "why", "with",
+    "a", "about", "an", "and", "approved", "are", "archive", "as", "at", "be",
+    "by", "can", "confirm", "contain", "contains", "created", "cws", "date",
+    "dated", "detail", "details", "did", "do", "document", "documents", "does",
+    "evidence", "fact", "facts", "find", "following", "for", "from", "give",
+    "had", "has", "have", "how", "in", "info", "information", "is", "it",
+    "list", "many", "me", "media", "mention", "mentioned", "mentions", "much",
+    "of", "on", "or", "particular", "please", "provide", "provided",
+    "publication", "published", "record", "recorded", "records", "regarding",
+    "relevant", "report", "reported", "say", "says", "selected", "show",
+    "source", "sources", "state", "stated", "states", "stating", "status",
+    "subject", "summarize", "summary", "support", "supported", "supporting",
+    "tell", "that", "the", "this", "to", "was", "were", "what", "when",
+    "where", "which", "who", "why", "with",
 }
 
 _DATE_INTENT_REGEX = re.compile(
@@ -78,8 +84,7 @@ class FactualAnswerService:
     """
 
     FALLBACK_INSUFFICIENT = (
-        "I couldn't verify this from the available approved archive sources. "
-        "I don't have sufficient evidence to provide a reliable answer."
+        "I don't have sufficient approved source information to answer this question."
     )
 
     @classmethod
@@ -150,6 +155,7 @@ class FactualAnswerService:
         return {
             "source_id": fact.id,
             "source_type": "approved_fact",
+            "approval_status": FactsService.normalize_approval_status(fact.approval_status),
             "title": fact.source_document_name,
             "record_title": fact.title,
             "source_provider": src_ref["source_provider"],
@@ -226,6 +232,7 @@ class FactualAnswerService:
         return {
             "source_id": media.id,
             "source_type": "verified_media",
+            "approval_status": "verified",
             "title": media.file_name,
             "record_title": media.species_common or media.file_name,
             "source_provider": src_ref["source_provider"],
@@ -367,6 +374,8 @@ class FactualAnswerService:
         *,
         include_verified_media: bool = True,
         verify_sources: bool = False,
+        selected_document_names: Optional[List[str]] = None,
+        selected_fact_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         clean_q = (question or "").strip()
         query_tokens = _tokenize(clean_q)
@@ -374,8 +383,20 @@ class FactualAnswerService:
         asks_for_date = bool(_DATE_INTENT_REGEX.search(clean_q)) and "reporting period" not in clean_q.lower()
         is_viewer = bool(user and user.role and user.role.lower() == "viewer")
 
-        # 1. Inspect facts strictly by approval state
-        all_facts = db.query(Fact).all()
+        selected_doc_set = {d.strip().lower() for d in (selected_document_names or []) if d and d.strip()}
+        selected_id_set = {fid.strip() for fid in (selected_fact_ids or []) if fid and fid.strip()}
+        has_doc_selection = bool(selected_doc_set or selected_id_set)
+
+        # 1. Inspect facts strictly by access scope & approval state (never cite unapproved or restricted)
+        all_facts = FactsService.apply_access_scope(db.query(Fact), db, user).all()
+        if has_doc_selection:
+            all_facts = [
+                f
+                for f in all_facts
+                if (f.id in selected_id_set)
+                or ((f.source_document_name or "").strip().lower() in selected_doc_set)
+            ]
+
         relevant_approved_facts: List[Tuple[int, Fact]] = []
         weak_or_mismatch_facts: List[Fact] = []
         unapproved_matching_facts: List[Fact] = []
@@ -397,11 +418,15 @@ class FactualAnswerService:
                 fact.title or "",
                 fact.fact_value or "",
             ])
-            kind, score = cls._evaluate_match(query_tokens, query_years, cand_text, cand_year_text)
-            if kind == "none":
-                continue
+            norm_status = FactsService.normalize_approval_status(fact.approval_status)
+            if has_doc_selection and not query_tokens and not query_years:
+                kind, score = ("relevant", 1)
+            else:
+                kind, score = cls._evaluate_match(query_tokens, query_years, cand_text, cand_year_text)
+                if kind == "none":
+                    continue
 
-            if fact.approval_status == "approved":
+            if norm_status == "approved":
                 if kind == "relevant":
                     relevant_approved_facts.append((score, fact))
                 else:
@@ -412,10 +437,10 @@ class FactualAnswerService:
         relevant_approved_facts.sort(key=lambda pair: pair[0], reverse=True)
         matched_facts = [f for _, f in relevant_approved_facts]
 
-        # 2. Inspect scoped media records (strictly multi-user isolated; never leak unshared private records)
+        # 2. Inspect scoped media records (strictly multi-user isolated; skip unselected media when user scoped to specific documents)
         relevant_verified_media: List[Tuple[int, Media]] = []
         unverified_media_hits = 0
-        if include_verified_media:
+        if include_verified_media and not has_doc_selection:
             scoped_media = (
                 MediaService.apply_scope_filter(db.query(Media).options(selectinload(Media.tags)), user)
                 .all()

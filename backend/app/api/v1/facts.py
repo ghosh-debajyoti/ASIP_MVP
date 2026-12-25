@@ -11,6 +11,9 @@ from app.schemas.fact import (
     FactListResponse,
     FactualQuestionRequest,
     FactualAnswerResponse,
+    FactSourceDocumentsResponse,
+    FactExtractRequest,
+    FactExtractResponse,
 )
 from app.services.facts.facts_service import FactsService
 from app.services.facts.factual_answer_service import FactualAnswerService
@@ -51,6 +54,32 @@ def list_facts(
     )
 
 
+@router.get("/documents", response_model=FactSourceDocumentsResponse)
+def list_fact_source_documents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Lists indexed source documents and their approval statuses from accessible facts.
+    Only documents marked Approved are eligible for factual answering.
+    """
+    return FactsService.get_source_documents(db=db, user=current_user)
+
+
+@router.post("/extract", response_model=FactExtractResponse, status_code=status.HTTP_201_CREATED)
+def extract_facts_from_document(
+    payload: FactExtractRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "editor", "reviewer"])),
+):
+    """
+    Deterministically extracts sourced candidate fact statements and verbatim
+    supporting excerpts from submitted document text. Extracted facts always start
+    in Pending state until approved by an authorized reviewer.
+    """
+    return FactsService.extract_and_index_facts_from_text(db=db, data=payload.model_dump(), user=current_user)
+
+
 @router.post("/ask", response_model=FactualAnswerResponse)
 def ask_factual_question(
     payload: FactualQuestionRequest,
@@ -68,6 +97,8 @@ def ask_factual_question(
         user=current_user,
         include_verified_media=payload.include_verified_media,
         verify_sources=payload.verify_sources,
+        selected_document_names=payload.selected_document_names,
+        selected_fact_ids=payload.selected_fact_ids,
     )
 
 
