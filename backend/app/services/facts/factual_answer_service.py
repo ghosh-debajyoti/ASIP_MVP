@@ -83,9 +83,7 @@ class FactualAnswerService:
     - Explicit evidence sufficiency evaluation (unknown, insufficient, conflicting, inaccessible).
     """
 
-    FALLBACK_INSUFFICIENT = (
-        "I don't have sufficient approved source information to answer this question."
-    )
+    FALLBACK_INSUFFICIENT = "I do not know."
 
     @classmethod
     def _build_fact_attribution(
@@ -542,8 +540,8 @@ class FactualAnswerService:
                     "currently missing valid source links or are inaccessible."
                 ),
                 "fallback_message": (
-                    "Supporting archive records point to an inaccessible or unavailable original source. "
-                    "I don't have accessible verified evidence to confirm this answer."
+                    "I do not know. The matching archive records point to an inaccessible or unavailable "
+                    "original source, so the answer cannot be verified."
                 ),
                 "documented_facts": [],
                 "sources": all_sources,
