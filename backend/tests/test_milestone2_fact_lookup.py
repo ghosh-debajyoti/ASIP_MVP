@@ -49,10 +49,10 @@ def test_milestone2_fact_extraction_approval_and_selected_document_lookup(
     )
     assert pre_qa.status_code == 200
     assert pre_qa.json()["sufficient_evidence"] is False
-    assert (
-        pre_qa.json()["fallback_message"]
-        == "I don't have sufficient approved source information to answer this question."
-    )
+    assert pre_qa.json()["answer_summary"] == "I do not know."
+    assert pre_qa.json()["fallback_message"] == "I do not know."
+    assert pre_qa.json()["documented_facts"] == []
+    assert pre_qa.json()["sources"] == []
 
     # 3. Separate reviewer approves the first fact; leave second pending
     app_res = client.post(f"/api/facts/{tiger_fact_id}/approve", headers=reviewer_headers)
@@ -112,10 +112,10 @@ def test_milestone2_fact_extraction_approval_and_selected_document_lookup(
     )
     assert unmatched_in_selected.status_code == 200
     assert unmatched_in_selected.json()["sufficient_evidence"] is False
-    assert (
-        unmatched_in_selected.json()["fallback_message"]
-        == "I don't have sufficient approved source information to answer this question."
-    )
+    assert unmatched_in_selected.json()["answer_summary"] == "I do not know."
+    assert unmatched_in_selected.json()["fallback_message"] == "I do not know."
+    assert unmatched_in_selected.json()["documented_facts"] == []
+    assert unmatched_in_selected.json()["sources"] == []
 
 
 def test_milestone2_excludes_unknown_unapproved_and_enforces_restricted_source_isolation(
@@ -207,7 +207,10 @@ def test_milestone2_excludes_unknown_unapproved_and_enforces_restricted_source_i
         r = client.post("/api/facts/ask", json={"question": q}, headers=viewer_headers)
         assert r.status_code == 200
         assert r.json()["sufficient_evidence"] is False
-        assert r.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+        assert r.json()["answer_summary"] == "I do not know."
+        assert r.json()["fallback_message"] == "I do not know."
+        assert r.json()["documented_facts"] == []
+        assert r.json()["sources"] == []
 
     # Restricted private-media-linked approved fact must NOT leak to viewer
     priv_qa = client.post(
@@ -246,8 +249,13 @@ def test_milestone2_excludes_unknown_unapproved_and_enforces_restricted_source_i
     )
     assert no_link_qa.status_code == 200
     assert no_link_qa.json()["evidence_status"] == "source_inaccessible"
-    assert no_link_qa.json()["sources"][0]["display_publication_date"] == "Date unavailable"
-    assert no_link_qa.json()["sources"][0]["display_url"] == "Original source unavailable"
+    assert no_link_qa.json()["sufficient_evidence"] is False
+    assert no_link_qa.json()["answer_summary"] == "I do not know."
+    assert no_link_qa.json()["fallback_message"] == "I do not know."
+    assert no_link_qa.json()["sources"] == []
+    unlinked_fact = client.get("/api/facts/m2-fact-missing-date-link", headers=viewer_headers).json()
+    assert unlinked_fact["display_publication_date"] == "Date unavailable"
+    assert unlinked_fact["display_url"] == "Original source unavailable"
 
     # Editor / Reviewer can inspect normalized unknown/unapproved records in register while Viewers only see Approved
     editor_unknown = client.get("/api/facts?approval_status=unknown", headers=editor_headers).json()
@@ -308,7 +316,10 @@ def test_milestone2_conflicting_approved_facts_and_ai_unverified_exclusion(
     c_body = conflict_qa.json()
     assert c_body["evidence_status"] == "conflicting_evidence"
     assert c_body["sufficient_evidence"] is False
-    assert c_body["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+    assert c_body["answer_summary"] == "I do not know."
+    assert c_body["fallback_message"] == "I do not know."
+    assert c_body["documented_facts"] == []
+    assert c_body["sources"] == []
     assert len(c_body["conflicts"]) >= 1
 
     # Unverified AI media & AI-suggested tag must never yield a supported factual answer
@@ -347,7 +358,8 @@ def test_milestone2_conflicting_approved_facts_and_ai_unverified_exclusion(
     assert ai_qa.json()["sufficient_evidence"] is False
     assert ai_qa.json()["evidence_status"] == "insufficient_evidence"
     assert ai_qa.json()["sufficiency_reason"] == "only_unverified_ai_or_media"
-    assert ai_qa.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+    assert ai_qa.json()["answer_summary"] == "I do not know."
+    assert ai_qa.json()["fallback_message"] == "I do not know."
 
 
 def test_milestone2_source_documents_breakdown_empty_state_and_deduplication(
@@ -566,7 +578,9 @@ def test_milestone2_runnable_selected_sample_search_demonstration(
     assert pending_res.status_code == 200
     assert pending_res.json()["sufficient_evidence"] is False
     assert pending_res.json()["evidence_status"] == "insufficient_evidence"
-    assert pending_res.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+    assert pending_res.json()["answer_summary"] == "I do not know."
+    assert pending_res.json()["fallback_message"] == "I do not know."
+    assert pending_res.json()["sources"] == []
 
     # 5. Unsupported question returns explicit insufficient-evidence response
     unsupported_res = client.post(
@@ -581,4 +595,7 @@ def test_milestone2_runnable_selected_sample_search_demonstration(
     assert unsupported_res.status_code == 200
     assert unsupported_res.json()["sufficient_evidence"] is False
     assert unsupported_res.json()["evidence_status"] == "no_evidence_found"
-    assert unsupported_res.json()["fallback_message"] == "I don't have sufficient approved source information to answer this question."
+    assert unsupported_res.json()["answer_summary"] == "I do not know."
+    assert unsupported_res.json()["fallback_message"] == "I do not know."
+    assert unsupported_res.json()["documented_facts"] == []
+    assert unsupported_res.json()["sources"] == []

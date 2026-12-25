@@ -23,6 +23,7 @@ import { Alert } from '../components/ui/Alert'
 import { Skeleton } from '../components/ui/Skeleton'
 import { FactualAnswerPanel } from '../components/facts/FactualAnswerPanel'
 import { MediaRightsBadges, OriginalDriveLink } from '../components/media/MediaRightsAndSource'
+import { AuthenticatedMediaImage } from '../components/media/AuthenticatedMediaImage'
 
 export const Dashboard: React.FC = () => {
   const { isAuthenticated, isAuthLoading } = useAuth()
@@ -398,17 +399,13 @@ export const Dashboard: React.FC = () => {
                         to={`/media/${item.id}`}
                         className="block aspect-16/10 bg-slate-100 overflow-hidden"
                       >
-                        {item.thumbnail_url ? (
-                          <img
-                            src={item.thumbnail_url}
-                            alt={item.file_name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                            Preview unavailable
-                          </div>
-                        )}
+                        <AuthenticatedMediaImage
+                          item={item}
+                          variant="thumbnail"
+                          alt={item.file_name}
+                          priority="lazy"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
                       </Link>
                       <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
                         <div className="flex items-start justify-between gap-2">

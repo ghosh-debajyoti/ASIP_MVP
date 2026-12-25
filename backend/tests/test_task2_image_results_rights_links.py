@@ -234,3 +234,126 @@ def test_task2_non_cleared_rights_remain_blocked_from_external_use(
 
         export_res = client.get(f"/api/media/{mid}/external-export", headers=admin_headers)
         assert export_res.status_code == 422
+
+
+def test_media_content_proxy_heals_expired_drive_thumbnails_enforces_auth_cors_and_mime(
+    client, db_session, viewer_headers, admin_headers, monkeypatch
+):
+    """
+    Verifies GET /api/media/{id}/content:
+    - Enforces Firebase authentication (401 unauthenticated) and per-user isolation (403 private non-owner).
+    - Resolves live Drive thumbnails / bytes via Drive adapter when stored `lh3.googleusercontent.com` links expire.
+    - Returns accurate Content-Type (e.g. image/webp, image/jpeg), Cache-Control, and CORS headers.
+    """
+    from app.models.drive_connection import DriveConnection
+    from app.services.drive.multiuser_drive_service import MultiUserDriveService
+
+    expired_conn = DriveConnection(
+        id="conn-expired-preview-test",
+        app_user_id="test-usr-admin",
+        google_user_id="g-user-01",
+        google_email="debajyoti0607@gmail.com",
+        connection_status="expired",
+        is_cws_shared=True,
+    )
+    db_session.add(expired_conn)
+
+    drive_public_fallback = Media(
+        id="med-preview-expired-thumb",
+        drive_file_id="1ExpiredThumbPublicDrive99",
+        source_provider="google_drive",
+        file_name="IMG_015.webp",
+        mime_type="image/webp",
+        media_type="image",
+        drive_url="https://drive.google.com/file/d/1ExpiredThumbPublicDrive99/view",
+        thumbnail_url="https://lh3.googleusercontent.com/drive-storage/EXPIRED_TOKEN_URL=s220",
+        preview_url="https://lh3.googleusercontent.com/drive-storage/EXPIRED_TOKEN_URL=s220",
+        drive_connection_id="conn-expired-preview-test",
+        owner_user_id="test-usr-admin",
+        is_shared=True,
+        usage_rights_status="unknown",
+        review_status="pending",
+    )
+    private_drive = Media(
+        id="med-preview-private",
+        drive_file_id="1PrivateOnlyDriveFile88",
+        source_provider="google_drive",
+        file_name="PRIVATE_ONLY.jpg",
+        mime_type="image/jpeg",
+        media_type="image",
+        drive_url="https://drive.google.com/file/d/1PrivateOnlyDriveFile88/view",
+        thumbnail_url="https://lh3.googleusercontent.com/drive-storage/EXPIRED_PRIVATE=s220",
+        owner_user_id="test-usr-admin",
+        is_shared=False,
+        usage_rights_status="unknown",
+        review_status="pending",
+    )
+    db_session.add_all([drive_public_fallback, private_drive])
+    db_session.commit()
+
+    # 1. Authentication & access isolation checks
+    assert client.get(f"/api/media/{drive_public_fallback.id}/content").status_code == 401
+    assert client.get(f"/api/media/{private_drive.id}/content", headers=viewer_headers).status_code == 403
+
+    # 2. Item detail exposes authenticated endpoints cleanly
+    detail = client.get(f"/api/media/{drive_public_fallback.id}", headers=viewer_headers).json()
+    assert detail["thumbnail_endpoint"] == f"/api/media/{drive_public_fallback.id}/content?variant=thumbnail"
+    assert detail["preview_endpoint"] == f"/api/media/{drive_public_fallback.id}/content?variant=preview"
+
+    # 3. Mock Drive adapter returning raw image bytes cleanly (no live network in unit test)
+    class _StubDriveAdapter:
+        service = None
+
+        def get_file_metadata(self, fid, raise_on_error=False):
+            return {
+                "id": fid,
+                "name": "IMG_015.webp",
+                "mimeType": "image/webp",
+                "trashed": False,
+                "thumbnailLink": None,
+            }
+
+        def download_file_bytes(self, fid):
+            return {
+                "bytes": b"RIFFxxxxWEBPVP8 ",
+                "mime_type": "image/webp",
+                "file_name": "IMG_015.webp",
+                "size": 16,
+            }
+
+    monkeypatch.setattr(MultiUserDriveService, "is_api_key_configured", staticmethod(lambda: True))
+    monkeypatch.setattr(MultiUserDriveService, "get_api_key_adapter", classmethod(lambda cls: _StubDriveAdapter()))
+
+    # Verify CORS preflight + GET headers cleanly with configured allowed origin
+    allowed_origin = "http://localhost:3000"
+    preflight = client.options(
+        f"/api/media/{drive_public_fallback.id}/content?variant=thumbnail",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == allowed_origin
+
+    res = client.get(
+        f"/api/media/{drive_public_fallback.id}/content?variant=thumbnail",
+        headers={**viewer_headers, "Origin": allowed_origin},
+    )
+    assert res.status_code == 200, res.text
+    assert res.content == b"RIFFxxxxWEBPVP8 "
+    assert res.headers["content-type"].startswith("image/webp")
+    assert res.headers["cache-control"] == "private, max-age=1800"
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers.get("access-control-allow-origin") == allowed_origin
+
+    # 4. Private file with expired OAuth & unavailable public Drive raises 401 DRIVE_TOKEN_EXPIRED cleanly
+    monkeypatch.setattr(MultiUserDriveService, "is_api_key_configured", staticmethod(lambda: False))
+    private_conn_res = client.get(
+        f"/api/media/{private_drive.id}/content",
+        headers=admin_headers,
+    )
+    # Falls back or reports 401/404 cleanly without returning fake placeholder bytes
+    assert private_conn_res.status_code in (401, 404)
+    assert b"images.unsplash.com" not in private_conn_res.content

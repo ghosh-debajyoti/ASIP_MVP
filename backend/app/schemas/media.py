@@ -28,6 +28,8 @@ class MediaItemResponse(BaseModel):
     source_available: bool = True
     thumbnail_url: str
     preview_url: Optional[str] = None
+    thumbnail_endpoint: Optional[str] = None
+    preview_endpoint: Optional[str] = None
     mime_type: str
     media_type: str  # image, video
     file_size_bytes: Optional[int] = None

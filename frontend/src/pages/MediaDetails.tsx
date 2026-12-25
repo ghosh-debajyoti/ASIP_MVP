@@ -22,7 +22,6 @@ import {
   Check,
   X,
   Plus,
-  ImageOff,
   RefreshCw,
   Shield,
   Download,
@@ -41,6 +40,7 @@ import { MediaSourceDetails, UsageRightsStatus } from '../types/media'
 import { getOriginalDriveSource } from '../utils/driveSource'
 import { getExternalUseDisplayMeta, getRightsDisplayMeta, normalizeRightsStatus } from '../utils/rights'
 import { MediaRightsBadges } from '../components/media/MediaRightsAndSource'
+import { AuthenticatedMediaImage } from '../components/media/AuthenticatedMediaImage'
 
 export const MediaDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>()
@@ -51,7 +51,6 @@ export const MediaDetails: React.FC = () => {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [manualTagInput, setManualTagInput] = useState('')
   const [addingManualTag, setAddingManualTag] = useState(false)
-  const [imgError, setImgError] = useState(false)
   const [sourceStatus, setSourceStatus] = useState<MediaSourceDetails | null>(null)
   const [verifyingSource, setVerifyingSource] = useState(false)
   const [showRightsEditor, setShowRightsEditor] = useState(false)
@@ -317,20 +316,14 @@ export const MediaDetails: React.FC = () => {
         {/* Left Column */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-subtle">
-            <div className="relative aspect-16/10 bg-slate-950 flex items-center justify-center">
-              {!imgError && (media.preview_url || media.thumbnail_url) ? (
-                <img
-                  src={media.preview_url || media.thumbnail_url}
-                  alt={media.file_name}
-                  onError={() => setImgError(true)}
-                  className="max-h-full max-w-full object-contain"
-                />
-              ) : (
-                <div className="flex flex-col items-center gap-2 text-slate-400">
-                  <ImageOff className="w-8 h-8" />
-                  <span className="text-xs">Image preview unavailable</span>
-                </div>
-              )}
+            <div className="relative aspect-16/10 bg-slate-950 flex items-center justify-center overflow-hidden">
+              <AuthenticatedMediaImage
+                item={media}
+                variant="preview"
+                alt={media.file_name}
+                priority="hero"
+                className="max-h-full max-w-full object-contain"
+              />
               {isVideo && (
                 <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-xs font-medium flex items-center gap-1.5">
                   <Video className="w-3.5 h-3.5 text-amber-300" />

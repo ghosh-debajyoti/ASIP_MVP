@@ -318,3 +318,53 @@ test('Production frontend environment configures Render backend URL', () => {
   const content = fs.readFileSync(prodEnvPath, 'utf-8')
   assert.match(content, /VITE_API_BASE_URL\s*=\s*"?https:\/\/cws-smart-archive-api\.onrender\.com"?/)
 })
+
+test('AuthenticatedMediaImage never renders expired googleusercontent storage URLs and provides loading/retry handling', async () => {
+  const { AuthenticatedMediaImage, resolveMediaPreviewEndpoint } = await import(
+    '../src/components/media/AuthenticatedMediaImage'
+  )
+
+  const expiredDriveItem = makeSampleMedia({
+    id: 'drive-img-01',
+    thumbnail_url: 'https://lh3.googleusercontent.com/drive-storage/EXPIRED_URL=s220',
+    preview_url: 'https://lh3.googleusercontent.com/drive-storage/EXPIRED_URL=s220',
+    thumbnail_endpoint: '/api/media/drive-img-01/content?variant=thumbnail',
+    preview_endpoint: '/api/media/drive-img-01/content?variant=preview',
+  })
+
+  assert.equal(
+    resolveMediaPreviewEndpoint(expiredDriveItem, 'thumbnail'),
+    '/api/media/drive-img-01/content?variant=thumbnail'
+  )
+  assert.equal(
+    resolveMediaPreviewEndpoint(expiredDriveItem, 'preview'),
+    '/api/media/drive-img-01/content?variant=preview'
+  )
+
+  // Ensure loading placeholder renders cleanly without leaking expired Drive CDN URL in markup
+  const ssrHtml = renderToStaticMarkup(
+    React.createElement(AuthenticatedMediaImage, {
+      item: expiredDriveItem,
+      variant: 'thumbnail',
+      alt: 'Drive preview',
+    })
+  )
+  assert.equal(ssrHtml.includes('lh3.googleusercontent.com/drive-storage/'), false)
+  assert.equal(ssrHtml.includes('cws-media-spinner'), true)
+  assert.equal(ssrHtml.includes('Loading preview...'), true)
+
+  for (const relPath of [
+    'src/components/media/MediaCard.tsx',
+    'src/pages/MediaLibrary.tsx',
+    'src/pages/MediaDetails.tsx',
+    'src/pages/Dashboard.tsx',
+    'src/components/layout/GlobalSearchModal.tsx',
+  ]) {
+    const content = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf-8')
+    assert.equal(
+      content.includes('AuthenticatedMediaImage'),
+      true,
+      `${relPath} must use AuthenticatedMediaImage`
+    )
+  }
+})

@@ -8,6 +8,7 @@ import { DriveSyncJobStatus } from '../types/drive'
 import { MediaFilters } from '../components/media/MediaFilters'
 import { MediaCard } from '../components/media/MediaCard'
 import { MediaRightsBadges, OriginalDriveLink } from '../components/media/MediaRightsAndSource'
+import { AuthenticatedMediaImage } from '../components/media/AuthenticatedMediaImage'
 import { Skeleton } from '../components/ui/Skeleton'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -513,9 +514,11 @@ export const MediaLibrary: React.FC = () => {
         >
           <div className="space-y-4">
             <div className="aspect-16/10 bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
-              <img
-                src={previewItem.preview_url || previewItem.thumbnail_url}
+              <AuthenticatedMediaImage
+                item={previewItem}
+                variant="preview"
                 alt={previewItem.file_name}
+                priority="hero"
                 className="max-h-full max-w-full object-contain"
               />
             </div>

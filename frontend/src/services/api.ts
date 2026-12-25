@@ -56,11 +56,11 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   return new ApiError(errorDetail, response.status, errorCode)
 }
 
-export async function apiClient<T>(
+async function executeAuthorizedFetch(
   endpoint: string,
   options: RequestInit = {},
   _retried = false
-): Promise<T> {
+): Promise<Response> {
   const token = await getFirebaseBearerToken(false)
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
@@ -94,7 +94,7 @@ export async function apiClient<T>(
       }
       const retryResponse = await fetch(url, { ...options, headers: retryHeaders })
       if (retryResponse.ok) {
-        return retryResponse.json()
+        return retryResponse
       }
       if (retryResponse.status === 401) {
         window.dispatchEvent(new CustomEvent('cws:unauthorized'))
@@ -105,6 +105,7 @@ export async function apiClient<T>(
         throw err
       }
       window.dispatchEvent(new CustomEvent('cws:unauthorized'))
+      throw err instanceof Error ? err : new ApiError('Unauthorized session.', 401, 'UNAUTHORIZED')
     }
   }
 
@@ -115,5 +116,44 @@ export async function apiClient<T>(
     throw await parseErrorResponse(response)
   }
 
+  return response
+}
+
+export async function apiClient<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  _retried = false
+): Promise<T> {
+  const response = await executeAuthorizedFetch(endpoint, options, _retried)
   return response.json()
+}
+
+export async function fetchAuthenticatedMediaBlob(
+  endpoint: string,
+  signal?: AbortSignal
+): Promise<{ objectUrl: string; contentType: string }> {
+  const response = await executeAuthorizedFetch(endpoint, {
+    method: 'GET',
+    headers: {
+      Accept: 'image/*,*/*;q=0.8',
+    },
+    signal,
+  })
+  const contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase()
+  const blob = await response.blob()
+  if (!blob || blob.size === 0) {
+    throw new Error('Image response returned empty data.')
+  }
+  const resolvedType = contentType.startsWith('image/')
+    ? contentType
+    : blob.type && blob.type.startsWith('image/')
+      ? blob.type
+      : ''
+  if (!resolvedType) {
+    throw new Error(`Invalid image MIME type returned (${contentType || blob.type || 'unknown'}).`)
+  }
+  return {
+    objectUrl: URL.createObjectURL(blob),
+    contentType: resolvedType,
+  }
 }

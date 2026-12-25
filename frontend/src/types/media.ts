@@ -86,6 +86,8 @@ export interface MediaItem {
   source_available?: boolean
   thumbnail_url: string
   preview_url?: string | null
+  thumbnail_endpoint?: string | null
+  preview_endpoint?: string | null
   mime_type: string
   media_type: MediaType
   file_size_bytes?: number | null

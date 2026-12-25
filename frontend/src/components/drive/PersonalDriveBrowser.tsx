@@ -50,6 +50,7 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
   const [isNotConnectedError, setIsNotConnectedError] = useState(false)
   const [connectingAction, setConnectingAction] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({})
   const [importing, setImporting] = useState(false)
   const [indexingFolder, setIndexingFolder] = useState(false)
 
@@ -422,10 +423,14 @@ export const PersonalDriveBrowser: React.FC<PersonalDriveBrowserProps> = ({
                   )}
 
                   {!file.is_folder && (
-                    file.thumbnail_url ? (
+                    file.thumbnail_url && !failedThumbIds[file.id] ? (
                       <img
                         src={file.thumbnail_url}
                         alt=""
+                        loading="lazy"
+                        onError={() =>
+                          setFailedThumbIds(prev => ({ ...prev, [file.id]: true }))
+                        }
                         className="w-7 h-7 rounded object-cover border border-slate-200 shrink-0"
                       />
                     ) : (

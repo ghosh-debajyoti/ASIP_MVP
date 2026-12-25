@@ -277,9 +277,12 @@ def test_phase3_4_multiple_sources_and_conflict_detection(
     cbody = conflict_res.json()
     assert cbody["evidence_status"] == "conflicting_evidence"
     assert cbody["sufficient_evidence"] is False
+    assert cbody["answer_summary"] == "I do not know."
+    assert cbody["fallback_message"] == "I do not know."
+    assert cbody["documented_facts"] == []
+    assert cbody["sources"] == []
     assert len(cbody["conflicts"]) >= 1
     assert set(cbody["conflicts"][0]["conflicting_fact_ids"]) == {c1["id"], c2["id"]}
-    assert {s["source_id"] for s in cbody["sources"]} >= {c1["id"], c2["id"]}
 
 
 def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
@@ -313,6 +316,19 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
     assert undated["display_modified_date"] == "Date unavailable"
     assert undated["archive_ingested_at"] is not None
 
+    # Supported non-date query against undated approved document must show 'Date unavailable' without inventing a date
+    undated_supported = client.post(
+        "/api/facts/ask",
+        json={"question": "How many Malabar Civet nocturnal sightings were logged in lowlands?"},
+        headers=viewer_headers,
+    )
+    assert undated_supported.status_code == 200
+    us_body = undated_supported.json()
+    assert us_body["evidence_status"] == "supported"
+    assert us_body["sufficient_evidence"] is True
+    assert us_body["sources"][0]["display_publication_date"] == "Date unavailable"
+    assert "Publication date: Date unavailable" in us_body["answer_summary"]
+
     # Date question when publication date is unavailable must NOT substitute archive_ingested_at
     date_qa = client.post(
         "/api/facts/ask",
@@ -324,7 +340,11 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
     assert dbody["evidence_status"] == "insufficient_evidence"
     assert dbody["sufficient_evidence"] is False
     assert dbody["sufficiency_reason"] == "missing_publication_date"
-    assert dbody["sources"][0]["display_publication_date"] == "Date unavailable"
+    assert dbody["answer_summary"] == "I do not know."
+    assert dbody["fallback_message"] == "I do not know."
+    assert dbody["documented_facts"] == []
+    assert dbody["sources"] == []
+    assert any("Date unavailable" in note for note in dbody["missing_details"])
 
     # Year-mismatched approved fact -> insufficient_evidence (not supported for wrong year, and distinct from no_evidence_found)
     mismatch_qa = client.post(
@@ -335,9 +355,12 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
     assert mismatch_qa.status_code == 200
     assert mismatch_qa.json()["evidence_status"] == "insufficient_evidence"
     assert mismatch_qa.json()["sufficiency_reason"] == "partial_or_irrelevant_evidence"
+    assert mismatch_qa.json()["answer_summary"] == "I do not know."
+    assert mismatch_qa.json()["fallback_message"] == "I do not know."
+    assert mismatch_qa.json()["sources"] == []
 
-    # Fact with missing/invalid original source link -> source_inaccessible & 'Original source unavailable'
-    _create_and_approve_fact(
+    # Fact with missing/invalid original source link -> source_inaccessible & 'I do not know.'
+    broken_fact = _create_and_approve_fact(
         client,
         editor_headers,
         reviewer_headers,
@@ -349,6 +372,7 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
         source_url="unavailable",
         source_published_at="2024-05-10",
     )
+    assert broken_fact["display_url"] == "Original source unavailable"
     broken_qa = client.post(
         "/api/facts/ask",
         json={"question": "How many gharial nests were documented on river sandbanks?"},
@@ -358,8 +382,11 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
     bbody = broken_qa.json()
     assert bbody["evidence_status"] == "source_inaccessible"
     assert bbody["sufficient_evidence"] is False
-    assert bbody["sources"][0]["source_available"] is False
-    assert bbody["sources"][0]["display_url"] == "Original source unavailable"
+    assert bbody["answer_summary"] == "I do not know."
+    assert bbody["fallback_message"] == "I do not know."
+    assert bbody["documented_facts"] == []
+    assert bbody["sources"] == []
+    assert len(bbody["missing_details"]) >= 1
 
     # Live Drive accessibility verification returning 404 also flags source_inaccessible
     _create_and_approve_fact(
@@ -389,6 +416,9 @@ def test_phase4_5_dates_missing_links_inaccessible_and_alembic_007(
         )
         assert live_inacc.status_code == 200
         assert live_inacc.json()["evidence_status"] == "source_inaccessible"
+        assert live_inacc.json()["answer_summary"] == "I do not know."
+        assert live_inacc.json()["fallback_message"] == "I do not know."
+        assert live_inacc.json()["sources"] == []
 
     # Alembic 006 -> 007 upgrade preserves existing facts without fabricating publication dates
     backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

@@ -6,6 +6,7 @@ import { MediaItem } from '../../types/media'
 import { FactItem } from '../../types/facts'
 import { Badge } from '../ui/Badge'
 import { MediaRightsBadges, OriginalDriveLink } from '../media/MediaRightsAndSource'
+import { AuthenticatedMediaImage } from '../media/AuthenticatedMediaImage'
 import { formatDistinctDate, resolveFactSourceLink } from '../../utils/factualAnswer'
 import { FactualAnswerPanel } from '../facts/FactualAnswerPanel'
 
@@ -204,17 +205,15 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-3 overflow-hidden min-w-0">
-                            {item.thumbnail_url ? (
-                              <img
-                                src={item.thumbnail_url}
+                            <div className="w-12 h-12 rounded-lg overflow-hidden bg-slate-100 shrink-0">
+                              <AuthenticatedMediaImage
+                                item={item}
+                                variant="thumbnail"
+                                compact
                                 alt={item.file_name}
-                                className="w-12 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
+                                className="w-full h-full object-cover"
                               />
-                            ) : (
-                              <div className="w-12 h-12 rounded-lg bg-slate-100 flex items-center justify-center shrink-0 text-slate-400">
-                                <ImageIcon className="w-5 h-5" />
-                              </div>
-                            )}
+                            </div>
                             <div className="min-w-0">
                               <div className="text-sm font-semibold text-slate-900 group-hover:text-cws-navy truncate">
                                 {item.species_common || item.file_name}

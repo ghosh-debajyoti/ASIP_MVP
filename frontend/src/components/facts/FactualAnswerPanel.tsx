@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import {
   BookOpen,
   ExternalLink,
-  AlertTriangle,
   CheckCircle2,
   Calendar,
   Clock,
@@ -71,6 +70,7 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
     }
     setLoading(true)
     setError(null)
+    setResult(null)
     try {
       const res = await searchService.askQuestion(clean, {
         includeVerifiedMedia: effectiveIncludeMedia,
@@ -179,7 +179,8 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                 {statusMeta.label}
               </Badge>
               <span className="text-[11px] text-slate-500">
-                Grounded Retrieval Only • {result.sources.length} source{result.sources.length === 1 ? '' : 's'}
+                Grounded Retrieval Only • {result.sufficient_evidence ? result.sources.length : 0}{' '}
+                source{(result.sufficient_evidence ? result.sources.length : 0) === 1 ? '' : 's'}
               </span>
             </div>
           </div>
@@ -191,21 +192,7 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
 
           {!result.sufficient_evidence && (
             <Alert variant={statusMeta.alertVariant} title={statusMeta.label}>
-              <div className="space-y-1.5">
-                <p>{result.fallback_message || result.answer_summary}</p>
-                {result.missing_details.length > 0 && (
-                  <ul className="list-disc pl-4 text-xs space-y-0.5">
-                    {result.missing_details.map((detail, i) => (
-                      <li key={i}>{detail}</li>
-                    ))}
-                  </ul>
-                )}
-                {result.recommended_evidence && (
-                  <p className="text-xs font-medium pt-0.5">
-                    Needed evidence: {result.recommended_evidence}
-                  </p>
-                )}
-              </div>
+              <p className="text-sm font-semibold text-slate-900">I do not know.</p>
             </Alert>
           )}
 
@@ -220,28 +207,8 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
             </div>
           )}
 
-          {/* Conflicting Evidence Warning Details */}
-          {result.conflicts.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-slate-200">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-rose-700 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Conflicting Approved Evidence</span>
-              </div>
-              <div className="space-y-1.5">
-                {result.conflicts.map((conflict, idx) => (
-                  <div
-                    key={idx}
-                    className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900"
-                  >
-                    {conflict.summary}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           {/* Documented Facts (separated strictly from synthesis) */}
-          {result.documented_facts.length > 0 && (
+          {result.sufficient_evidence && result.documented_facts.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-slate-200">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -287,7 +254,7 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
           )}
 
           {/* Phase 4 Source Attribution & Date Verification */}
-          {result.sources.length > 0 && (
+          {result.sufficient_evidence && result.sources.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-slate-200">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                 <BookOpen className="w-3.5 h-3.5 text-cws-navy" />
@@ -359,9 +326,11 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                         <div className="flex items-center gap-1">
                           <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>
-                            Source Date:{' '}
+                            Publication Date:{' '}
                             <strong className={src.publication_date ? 'text-slate-800' : 'text-amber-700'}>
-                              {src.display_publication_date || formatDistinctDate(src.publication_date)}
+                              {src.publication_date
+                                ? src.display_publication_date || formatDistinctDate(src.publication_date)
+                                : 'Date unavailable'}
                             </strong>
                           </span>
                         </div>
@@ -394,7 +363,9 @@ export const FactualAnswerPanel: React.FC<FactualAnswerPanelProps> = ({
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-cws-navy hover:underline"
                           >
                             <span>
-                              {src.source_type === 'verified_media'
+                              {src.source_type === 'verified_media' ||
+                              src.source_provider === 'google_drive' ||
+                              link.url.includes('drive.google.com')
                                 ? 'Open Original in Google Drive'
                                 : 'Open Original Source'}
                             </span>

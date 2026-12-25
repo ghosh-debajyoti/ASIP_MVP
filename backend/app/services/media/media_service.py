@@ -1,7 +1,9 @@
+import logging
 import re
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
+import httpx
 from sqlalchemy import or_, and_, desc, asc, cast, func, Text
 from sqlalchemy.orm import Session, selectinload
 from app.models.media import Media
@@ -218,6 +220,8 @@ class MediaService:
             "source_available": source_ref["source_available"],
             "thumbnail_url": media.thumbnail_url,
             "preview_url": media.preview_url,
+            "thumbnail_endpoint": f"/api/media/{media.id}/content?variant=thumbnail" if media.id else None,
+            "preview_endpoint": f"/api/media/{media.id}/content?variant=preview" if media.id else None,
             "mime_type": media.mime_type,
             "media_type": media.media_type,
             "file_size_bytes": media.file_size_bytes,
@@ -1042,3 +1046,186 @@ class MediaService:
             result["accessibility_status"] = mapped_status
             result["status_message"] = mapped_msg
             return result
+
+    @staticmethod
+    def _normalize_image_mime(raw_content_type: Optional[str], fallback_mime: Optional[str]) -> str:
+        clean = (raw_content_type or "").split(";", 1)[0].strip().lower()
+        if clean.startswith("image/"):
+            return clean
+        clean_fallback = (fallback_mime or "").split(";", 1)[0].strip().lower()
+        if clean_fallback.startswith("image/"):
+            return clean_fallback
+        return "image/jpeg"
+
+    @classmethod
+    def _fetch_from_drive_adapter(
+        cls,
+        adapter: Any,
+        drive_file_id: str,
+        *,
+        variant: str = "thumbnail",
+        fallback_mime: Optional[str] = None,
+    ) -> Optional[Tuple[bytes, str]]:
+        """
+        Retrieves fresh image bytes for a Google Drive file via:
+        1. Fresh live `thumbnailLink` (resized to =s800 for grid thumbnails or =s1600 for detail previews).
+        2. Original `thumbnailLink` size if resize suffix fails.
+        3. Official Google Drive API v3 `files().get_media()` original image bytes fallback.
+        """
+        meta = (
+            adapter.get_file_metadata(drive_file_id, raise_on_error=True)
+            if hasattr(adapter, "service") and getattr(adapter, "service", None) is not None
+            else adapter.get_file_metadata(drive_file_id)
+        )
+        if not meta or meta.get("trashed"):
+            raise CWSException(
+                status_code=404,
+                message="Original image was not found or was moved to Trash in Google Drive.",
+                error_code="DRIVE_RESOURCE_NOT_FOUND",
+            )
+
+        thumb_link = (meta.get("thumbnailLink") or "").strip()
+        if thumb_link:
+            target_suffix = "=s800" if variant == "thumbnail" else "=s1600"
+            resized = re.sub(r"=s\d+$", target_suffix, thumb_link)
+            candidates = [resized] if resized != thumb_link else []
+            candidates.append(thumb_link)
+            for candidate_url in candidates:
+                try:
+                    with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+                        resp = client.get(candidate_url)
+                    ct = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                    if resp.status_code == 200 and resp.content and ct.startswith("image/"):
+                        return resp.content, cls._normalize_image_mime(ct, meta.get("mimeType") or fallback_mime)
+                except Exception:
+                    continue
+
+        if hasattr(adapter, "download_file_bytes"):
+            downloaded = adapter.download_file_bytes(drive_file_id)
+            if downloaded and downloaded.get("bytes"):
+                return (
+                    downloaded["bytes"],
+                    cls._normalize_image_mime(downloaded.get("mime_type"), fallback_mime),
+                )
+
+        return None
+
+    @classmethod
+    def fetch_media_image_content(
+        cls,
+        db: Session,
+        media_id: str,
+        *,
+        user: Optional[User] = None,
+        variant: str = "thumbnail",
+    ) -> Tuple[bytes, str]:
+        """
+        Resolves and streams authentic image bytes for an indexed media record:
+        - Enforces Firebase authentication and MediaService per-user access isolation.
+        - Refreshes active Google Drive OAuth tokens cleanly and resolves fresh Drive URLs/bytes
+          so expired stored `lh3.googleusercontent.com/drive-storage/...` thumbnailLinks self-heal.
+        - Falls back cleanly to Google Drive API Key for publicly shared files even if an old OAuth
+          connection is expired or unavailable.
+        - Never substitutes mock or Unsplash fallback images when resolution fails.
+        """
+        from app.models.drive_connection import DriveConnection
+        from app.services.drive.multiuser_drive_service import MultiUserDriveService
+
+        media = db.query(Media).filter(Media.id == media_id).first()
+        if not media:
+            raise NotFoundException(resource="Media record", identifier=media_id)
+
+        cls.ensure_media_access(media, user)
+        source_ref = cls.resolve_original_source(media)
+        drive_file_id = source_ref.get("drive_file_id")
+        oauth_failure: Optional[CWSException] = None
+        api_key_failure: Optional[CWSException] = None
+
+        # 1. Try active Google Drive OAuth connection (owner's connection or current user's connection)
+        if drive_file_id and source_ref.get("source_provider") == "google_drive":
+            candidate_conn: Optional[DriveConnection] = None
+            if media.drive_connection_id:
+                candidate_conn = (
+                    db.query(DriveConnection)
+                    .filter(DriveConnection.id == media.drive_connection_id)
+                    .first()
+                )
+            elif user:
+                candidate_conn = MultiUserDriveService.get_user_connection(db, user, include_expired=True)
+
+            if candidate_conn:
+                if candidate_conn.connection_status == "active":
+                    try:
+                        adapter = MultiUserDriveService.get_adapter_for_user(candidate_conn, db=db)
+                        fetched = cls._fetch_from_drive_adapter(
+                            adapter,
+                            drive_file_id,
+                            variant=variant,
+                            fallback_mime=media.mime_type,
+                        )
+                        if fetched:
+                            return fetched
+                    except CWSException as exc:
+                        oauth_failure = exc
+                    except Exception as exc:
+                        logging.getLogger("cws.media").warning(
+                            "OAuth Drive preview fetch failed for %s: %s", media.id, type(exc).__name__
+                        )
+                elif candidate_conn.connection_status == "expired":
+                    oauth_failure = CWSException(
+                        status_code=401,
+                        message="Google Drive authorization has expired. Please reconnect your Google Drive account to view private image previews.",
+                        error_code="DRIVE_TOKEN_EXPIRED",
+                    )
+
+            # 2. Try Google Drive API v3 key (works for publicly accessible Drive files even when OAuth is expired)
+            if MultiUserDriveService.is_api_key_configured():
+                try:
+                    api_adapter = MultiUserDriveService.get_api_key_adapter()
+                    fetched = cls._fetch_from_drive_adapter(
+                        api_adapter,
+                        drive_file_id,
+                        variant=variant,
+                        fallback_mime=media.mime_type,
+                    )
+                    if fetched:
+                        return fetched
+                except CWSException as exc:
+                    api_key_failure = exc
+                except Exception as exc:
+                    logging.getLogger("cws.media").warning(
+                        "Public Drive API preview fetch failed for %s: %s", media.id, type(exc).__name__
+                    )
+
+        # 3. Direct non-expired stored URL fallback (for non-Drive HTTPS assets / non-expired links)
+        raw_candidates = (
+            [media.preview_url, media.thumbnail_url]
+            if variant == "preview"
+            else [media.thumbnail_url, media.preview_url]
+        )
+        for direct_url in raw_candidates:
+            clean_url = (direct_url or "").strip()
+            if not clean_url or not clean_url.startswith(("http://", "https://")):
+                continue
+            lower_url = clean_url.lower()
+            if "example.invalid" in lower_url or "drive.google.com/file/" in lower_url:
+                continue
+            try:
+                with httpx.Client(timeout=12.0, follow_redirects=True) as client:
+                    resp = client.get(clean_url)
+                ct = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                if resp.status_code == 200 and resp.content and ct.startswith("image/"):
+                    return resp.content, cls._normalize_image_mime(ct, media.mime_type)
+            except Exception:
+                continue
+
+        if oauth_failure is not None:
+            raise oauth_failure
+        if api_key_failure is not None:
+            raise api_key_failure
+
+        raise CWSException(
+            status_code=404,
+            message="Accessible Google Drive image preview could not be retrieved for this record.",
+            error_code="MEDIA_PREVIEW_UNAVAILABLE",
+        )

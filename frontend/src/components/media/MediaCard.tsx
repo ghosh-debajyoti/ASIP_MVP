@@ -1,12 +1,12 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { Link } from 'react-router-dom'
 import { MediaItem } from '../../types/media'
 import { MediaRightsBadges, OriginalDriveLink } from './MediaRightsAndSource'
+import { AuthenticatedMediaImage } from './AuthenticatedMediaImage'
 import { Badge } from '../ui/Badge'
 import {
   Video,
   Image as ImageIcon,
-  ImageOff,
   MapPin,
   Eye,
   Maximize2,
@@ -26,7 +26,6 @@ export const MediaCard: React.FC<MediaCardProps> = ({
   viewMode = 'grid',
   onPreview,
 }) => {
-  const [imgError, setImgError] = useState(false)
   const isVideo = item.media_type === 'video'
   const aiDescription = item.ai_wildlife_metadata?.description || item.description
   const categories = item.ai_categories || []
@@ -72,20 +71,13 @@ export const MediaCard: React.FC<MediaCardProps> = ({
 
   const Thumbnail = (
     <div className="relative w-full h-full bg-slate-100 flex items-center justify-center overflow-hidden">
-      {!imgError && item.thumbnail_url ? (
-        <img
-          src={item.thumbnail_url}
-          alt={item.file_name}
-          onError={() => setImgError(true)}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          loading="lazy"
-        />
-      ) : (
-        <div className="flex flex-col items-center gap-1.5 text-slate-400">
-          <ImageOff className="w-6 h-6" />
-          <span className="text-[11px]">Preview unavailable</span>
-        </div>
-      )}
+      <AuthenticatedMediaImage
+        item={item}
+        variant="thumbnail"
+        alt={item.file_name}
+        priority="lazy"
+        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+      />
     </div>
   )
 

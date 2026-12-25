@@ -1,5 +1,5 @@
-from typing import Optional
-from fastapi import APIRouter, Depends, Query, status
+from typing import Optional, Literal
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.user import User
@@ -124,6 +124,34 @@ def delete_media_index(
     Never deletes or alters the original Google Drive file.
     """
     return MediaService.delete_media(db, media_id, current_user)
+
+
+@router.get("/{media_id}/content")
+def get_media_image_content(
+    media_id: str,
+    variant: Literal["thumbnail", "preview"] = Query("thumbnail"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Streams authenticated image preview/thumbnail bytes for an indexed Google Drive media item.
+    Refreshes expired Google Drive `thumbnailLink` CDN URLs server-side without exposing API keys,
+    OAuth tokens, or bypassing Firebase/RBAC/per-user access controls.
+    """
+    image_bytes, content_type = MediaService.fetch_media_image_content(
+        db=db,
+        media_id=media_id,
+        user=current_user,
+        variant=variant,
+    )
+    return Response(
+        content=image_bytes,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, max-age=1800",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/{media_id}/source", response_model=MediaSourceResponse)

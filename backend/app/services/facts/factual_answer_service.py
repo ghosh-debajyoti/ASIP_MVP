@@ -83,9 +83,7 @@ class FactualAnswerService:
     - Explicit evidence sufficiency evaluation (unknown, insufficient, conflicting, inaccessible).
     """
 
-    FALLBACK_INSUFFICIENT = (
-        "I don't have sufficient approved source information to answer this question."
-    )
+    FALLBACK_INSUFFICIENT = "I do not know."
 
     @classmethod
     def _build_fact_attribution(
@@ -488,31 +486,16 @@ class FactualAnswerService:
         # 4. Evaluate Conflicts across relevant approved facts
         conflicts = cls._detect_conflicts(matched_facts)
         if conflicts:
-            claims = [
-                {
-                    "claim_id": f"claim-{f.id}",
-                    "statement": f.fact_value,
-                    "category": f.category,
-                    "reporting_period": f.reporting_period,
-                    "supporting_excerpt": getattr(f, "supporting_excerpt", None) or f.fact_value,
-                    "source_ids": [f.id],
-                }
-                for f in matched_facts
-            ]
-            conflict_msg = (
-                "Conflicting evidence found across approved archive records. "
-                "The archive does not silently choose between conflicting values."
-            )
             response = {
                 "success": True,
                 "question": clean_q,
                 "evidence_status": "conflicting_evidence",
                 "sufficient_evidence": False,
                 "sufficiency_reason": "conflicting_approved_facts",
-                "answer_summary": conflict_msg,
+                "answer_summary": cls.FALLBACK_INSUFFICIENT,
                 "fallback_message": cls.FALLBACK_INSUFFICIENT,
-                "documented_facts": claims,
-                "sources": all_sources,
+                "documented_facts": [],
+                "sources": [],
                 "conflicts": conflicts,
                 "missing_details": ["Human editorial reconciliation is needed to resolve conflicting approved facts."],
                 "recommended_evidence": "Reviewer verification reconciling which approved record supersedes the others.",
@@ -537,16 +520,10 @@ class FactualAnswerService:
                 "evidence_status": "source_inaccessible",
                 "sufficient_evidence": False,
                 "sufficiency_reason": "source_inaccessible",
-                "answer_summary": (
-                    "Archive metadata matches your query, but all supporting source documents/files are "
-                    "currently missing valid source links or are inaccessible."
-                ),
-                "fallback_message": (
-                    "Supporting archive records point to an inaccessible or unavailable original source. "
-                    "I don't have accessible verified evidence to confirm this answer."
-                ),
+                "answer_summary": cls.FALLBACK_INSUFFICIENT,
+                "fallback_message": cls.FALLBACK_INSUFFICIENT,
                 "documented_facts": [],
-                "sources": all_sources,
+                "sources": [],
                 "conflicts": [],
                 "missing_details": inaccessible_reasons,
                 "recommended_evidence": "Restore accessible source permissions or provide a verified archive source URL.",
@@ -567,13 +544,10 @@ class FactualAnswerService:
                     "evidence_status": "insufficient_evidence",
                     "sufficient_evidence": False,
                     "sufficiency_reason": "missing_publication_date",
-                    "answer_summary": (
-                        "Matching approved archive records were found, but none contain a verified source "
-                        "creation or publication date. Archive ingestion dates are excluded and shown separately."
-                    ),
+                    "answer_summary": cls.FALLBACK_INSUFFICIENT,
                     "fallback_message": cls.FALLBACK_INSUFFICIENT,
                     "documented_facts": [],
-                    "sources": all_sources,
+                    "sources": [],
                     "conflicts": [],
                     "missing_details": [
                         "Verified source creation/publication date is unavailable ('Date unavailable')."
@@ -604,7 +578,7 @@ class FactualAnswerService:
                 })
                 date_note = src_attr["display_publication_date"] if src_attr else "Date unavailable"
                 summary_sentences.append(
-                    f"{f.title}: {f.fact_value} (Source: {f.source_document_name}, {f.reporting_period}; Source date: {date_note})."
+                    f"{f.title}: {f.fact_value} (Source: {f.source_document_name}, {f.reporting_period}; Publication date: {date_note})."
                 )
                 if src_attr and not src_attr["publication_date"]:
                     missing_details.append(
@@ -716,9 +690,7 @@ class FactualAnswerService:
             "evidence_status": "no_evidence_found",
             "sufficient_evidence": False,
             "sufficiency_reason": "no_evidence_found",
-            "answer_summary": (
-                "No relevant approved archive facts or verified media records were found for this question."
-            ),
+            "answer_summary": cls.FALLBACK_INSUFFICIENT,
             "fallback_message": cls.FALLBACK_INSUFFICIENT,
             "documented_facts": [],
             "sources": [],

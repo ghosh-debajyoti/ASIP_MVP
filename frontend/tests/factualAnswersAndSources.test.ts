@@ -150,11 +150,69 @@ test('Milestone 2 FactualAnswerPanel renders supported evidence, source attribut
     'Approval: Approved',
     'by Dr. V. Menon',
     'Section 2: Bengal tiger recorded at 42 transects in teak-bamboo forest.',
-    '2024-10-12',
+    'Publication Date: <strong class="text-slate-800">2024-10-12</strong>',
+    'Open Original in Google Drive',
     'href="https://drive.google.com/file/d/1ApprovedTigerDoc2024/view"',
   ]) {
     assert.equal(panelHtml.includes(expected), true, `Missing rendered text: ${expected}`)
   }
+
+  // Supported answer without publication date shows explicit 'Date unavailable' without substituting reporting_period or ingestion date
+  const undatedSupportedHtml = renderToStaticMarkup(
+    React.createElement(
+      MemoryRouter,
+      null,
+      React.createElement(FactualAnswerPanel, {
+        initialResult: {
+          success: true,
+          question: 'How many Malabar Civet sightings were logged?',
+          evidence_status: 'supported',
+          sufficient_evidence: true,
+          sufficiency_reason: null,
+          answer_summary: '2 nocturnal sightings logged in lowlands.',
+          fallback_message: null,
+          documented_facts: [],
+          sources: [
+            {
+              source_id: 'fact-undated',
+              source_type: 'approved_fact',
+              approval_status: 'approved',
+              title: 'Malabar Lowlands Compendium',
+              record_title: 'Malabar Civet Sightings',
+              source_provider: 'google_drive',
+              drive_file_id: '1MalabarCompendium01',
+              original_url: 'https://drive.google.com/file/d/1MalabarCompendium01/view',
+              source_available: true,
+              display_url: 'https://drive.google.com/file/d/1MalabarCompendium01/view',
+              accessibility_status: 'reference_only',
+              publication_date: null,
+              display_publication_date: 'Date unavailable',
+              source_modified_at: null,
+              display_modified_date: 'Date unavailable',
+              archive_ingested_at: '2025-02-14T10:00:00Z',
+              supporting_excerpt: '2 verified nocturnal sightings logged in lowlands.',
+              reporting_period: '2023-2024',
+              approved_by: 'Dr. R. Nair',
+            },
+          ],
+          conflicts: [],
+          missing_details: [],
+          recommended_evidence: null,
+          generated_by: 'grounded_archive_retrieval',
+        },
+      })
+    )
+  )
+  assert.equal(undatedSupportedHtml.includes('Publication Date: </span><strong'), false)
+  assert.equal(
+    undatedSupportedHtml.includes('Publication Date: <strong class="text-amber-700">Date unavailable</strong>'),
+    true
+  )
+  assert.equal(undatedSupportedHtml.includes('Publication Date: <strong class="text-slate-800">2023-2024'), false)
+  assert.equal(
+    undatedSupportedHtml.includes('Supporting Excerpt: &quot;2 verified nocturnal sightings logged in lowlands.&quot;'),
+    true
+  )
 
   const uncertainHtml = renderToStaticMarkup(
     React.createElement(
@@ -164,27 +222,48 @@ test('Milestone 2 FactualAnswerPanel renders supported evidence, source attribut
         initialResult: {
           success: true,
           question: 'What is the snow leopard count?',
-          evidence_status: 'no_evidence_found',
+          evidence_status: 'conflicting_evidence',
           sufficient_evidence: false,
-          sufficiency_reason: 'no_evidence_found',
-          answer_summary: 'No relevant approved archive facts were found.',
-          fallback_message: "I don't have sufficient approved source information to answer this question.",
-          documented_facts: [],
-          sources: [],
+          sufficiency_reason: 'conflicting_approved_facts',
+          answer_summary: 'I do not know.',
+          fallback_message: 'I do not know.',
+          documented_facts: [
+            {
+              claim_id: 'claim-leak',
+              statement: 'Should never display when insufficient',
+              category: 'Statistics',
+              source_ids: ['f-x'],
+            },
+          ],
+          sources: [
+            {
+              source_id: 'f-x',
+              source_type: 'approved_fact',
+              approval_status: 'approved',
+              title: 'Misleading Source Title',
+              record_title: 'Misleading Record',
+              source_provider: 'google_drive',
+              source_available: true,
+              display_url: 'https://drive.google.com/file/d/1Misleading/view',
+              accessibility_status: 'reference_only',
+              display_publication_date: '2024-01-01',
+              display_modified_date: 'Date unavailable',
+            },
+          ],
           conflicts: [],
-          missing_details: ['No approved institutional fact matched this query.'],
-          recommended_evidence: 'Submit and approve an institutional fact.',
+          missing_details: ['Human editorial reconciliation is needed.'],
+          recommended_evidence: 'Reconcile conflicting sources.',
           generated_by: 'grounded_archive_retrieval',
         },
       })
     )
   )
 
-  assert.equal(
-    uncertainHtml.includes('I don&#x27;t have sufficient approved source information to answer this question.'),
-    true
-  )
+  assert.equal(uncertainHtml.includes('I do not know.'), true)
   assert.equal(uncertainHtml.includes('Verified Answer (Approved Sources Only)'), false)
+  assert.equal(uncertainHtml.includes('Misleading Source Title'), false)
+  assert.equal(uncertainHtml.includes('Should never display when insufficient'), false)
+  assert.equal(uncertainHtml.includes('Source Attribution &amp; Dates'), false)
 })
 
 test('Milestone 2 SourceDocumentsPanel covers loading, error+retry, empty, and approved/excluded states', async () => {
@@ -322,6 +401,10 @@ test('Milestone 2 FactLookup route and navigation links are integrated cleanly i
     path.resolve(process.cwd(), 'src/components/facts/SourceDocumentsPanel.tsx'),
     'utf-8'
   )
+  const answerPanelSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/facts/FactualAnswerPanel.tsx'),
+    'utf-8'
+  )
 
   assert.equal(appSource.includes('/facts'), true)
   assert.equal(appSource.includes('FactLookup'), true)
@@ -331,4 +414,6 @@ test('Milestone 2 FactLookup route and navigation links are integrated cleanly i
   assert.equal(factLookupSource.includes('Sources Unavailable'), true)
   assert.equal(panelSource.includes('Approved Source'), true)
   assert.equal(panelSource.includes('Excluded'), true)
+  assert.equal(answerPanelSource.includes('setResult(null)'), true)
+  assert.equal(answerPanelSource.includes('I do not know.'), true)
 })
